@@ -1,28 +1,65 @@
 # STK-ADJ Web
-Next.js App Router frontend and FastAPI/Python backend prepared for Vercel.
 
-## Layout
-- app and components: Next.js 16 frontend.
-- api/index.py: Vercel Python Function entrypoint exporting one FastAPI app.
-- backend/core: copied calculation, document-format and MongoDB persistence engines from the Streamlit source.
+A feature-preserving migration from Streamlit to a modern Next.js frontend and a Python FastAPI backend.
+
+## Deployment architecture
+
+This repository is deployed as two Vercel projects. This avoids route collisions between Next.js App Router endpoints and a catch-all FastAPI application, without relying on Vercel Services private beta.
+
+### Project A — frontend
+- Vercel Root Directory: repository root (/)
+- Framework: Next.js
+- App: Next.js App Router, TypeScript, Tailwind CSS
+- Required environment variables:
+  - PYTHON_API_URL: URL of the deployed backend project, without a trailing slash
+  - BLOB_READ_WRITE_TOKEN: Vercel Blob private store token
+
+### Project B — backend
+- Vercel Root Directory: backend/
+- Framework: FastAPI
+- Entrypoint: backend/main.py
+- Python: 3.12
+- Required environment variables:
+  - MONGODB_URI: existing MongoDB Atlas connection string
+  - MONGODB_DATABASE: existing database name; defaults to stockadj
+  - APP_PIN: fallback access PIN if MongoDB has no configured PIN
+  - SESSION_SECRET: long random stable secret used to sign session cookies
+  - BLOB_READ_WRITE_TOKEN: same private Blob store token as the frontend
+
+## Deployment order
+
+1. Create a private Vercel Blob store and copy its read/write token.
+2. Import this GitHub repository into Vercel as the backend project. Set Root Directory to backend/. Add MONGODB_URI, MONGODB_DATABASE, APP_PIN, SESSION_SECRET and BLOB_READ_WRITE_TOKEN. Deploy and copy its production URL.
+3. Import the same repository again as the frontend project. Keep Root Directory at /. Add PYTHON_API_URL using the backend URL and BLOB_READ_WRITE_TOKEN. Deploy.
+4. Open the frontend deployment, sign in using the existing MongoDB PIN or APP_PIN, and test health, upload, processing, archive and downloads.
+5. Use a separate MongoDB database and backend project for Preview deployments so test data cannot modify production records.
+
+The frontend proxies /api/backend/* to the backend's /api/* endpoints. This keeps browser requests same-origin and forwards the signed session cookie.
 
 ## Local development
-Use Python 3.12 and a Node.js release supported by the selected Next.js version.
-1. Create and activate a Python virtual environment.
-2. Install Python dependencies with pip install -r requirements.txt.
-3. Install frontend dependencies with npm install.
-4. Run npm run dev for the Next.js frontend.
-5. For Vercel-equivalent routing, install Vercel CLI and run vercel dev.
 
-## Vercel environment variables
-- MONGODB_URI: existing MongoDB Atlas URI.
-- MONGODB_DATABASE: defaults to stockadj.
-- APP_PIN: secure fallback PIN. Existing MongoDB settings PIN takes precedence.
-- SESSION_SECRET: stable random secret used to sign the authentication cookie. Configure this before deployment.
-Never commit secrets or expose MongoDB credentials to browser code.
+Use Python 3.12 and a Node.js version supported by the Next.js version in package.json.
 
-## Limits and deployment
-The initial API accepts uploads up to 4 MB, matching the standard Vercel Function request-body limit. Larger uploads must be sent directly to object storage. PDF and image conversion currently run synchronously; long/large jobs need a durable queue or worker. Do not run a permanent process inside a Vercel Function.
+Backend:
+1. Create a Python virtual environment.
+2. Install dependencies from backend/requirements.txt.
+3. Run the FastAPI app with a local ASGI server or use Vercel CLI from the backend project root.
+
+Frontend:
+1. Run npm install at the repository root.
+2. Set PYTHON_API_URL to the local backend origin in .env.local.
+3. Run npm run dev.
+
+For deployment-equivalent testing, use Vercel CLI with the corresponding linked project and environment variables.
+
+## Private file uploads
+
+Uploads use Vercel Blob private storage. The browser requests a short-lived upload token from the authenticated Next.js route, uploads directly to Blob, then sends the private pathname to FastAPI. This avoids the standard Vercel Function request-body limit for source files. The current upload token policy caps a file at 50 MB. Configure BLOB_READ_WRITE_TOKEN in both Vercel projects.
+
+## Important runtime limits
+
+FastAPI is deployed as a Vercel Function, not a permanent process. The backend function is configured for up to 300 seconds, within the Hobby maximum and below Pro limits. Longer jobs and continuous work must use a durable queue/worker. The backend's Python bundle must remain below Vercel's 500 MB limit.
 
 ## Migration status
-This is an active feature-preserving port, not yet a production parity release. See MIGRATION_PARITY.md and MIGRATION_STATUS.md. Do not use adjustment exports for live posting until end-to-end parity checks pass.
+
+This branch is an active port, not yet a production parity release. See MIGRATION_PARITY.md and MIGRATION_STATUS.md. Do not use adjustment exports for live posting until end-to-end parity checks pass. The original Streamlit app on main remains unchanged.
