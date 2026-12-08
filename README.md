@@ -22,19 +22,17 @@ This repository is deployed as two Vercel projects. This avoids route collisions
 - Required environment variables:
   - MONGODB_URI: existing MongoDB Atlas connection string
   - MONGODB_DATABASE: existing database name; defaults to stockadj
-  - APP_PIN: fallback access PIN if MongoDB has no configured PIN
-  - SESSION_SECRET: long random stable secret used to sign session cookies
   - BLOB_READ_WRITE_TOKEN: same private Blob store token as the frontend
 
 ## Deployment order
 
 1. Create a private Vercel Blob store and copy its read/write token.
-2. Import this GitHub repository into Vercel as the backend project. Set Root Directory to backend/. Add MONGODB_URI, MONGODB_DATABASE, APP_PIN, SESSION_SECRET and BLOB_READ_WRITE_TOKEN. Deploy and copy its production URL.
+2. Import this GitHub repository into Vercel as the backend project. Set Root Directory to backend/. Add MONGODB_URI, MONGODB_DATABASE and BLOB_READ_WRITE_TOKEN. Deploy and copy its production URL.
 3. Import the same repository again as the frontend project. Keep Root Directory at /. Add PYTHON_API_URL using the backend URL and BLOB_READ_WRITE_TOKEN. Deploy.
-4. Open the frontend deployment, sign in using the existing MongoDB PIN or APP_PIN, and test health, upload, processing, archive and downloads.
+4. Open the frontend deployment. The workspace is public and does not require a PIN or session. Test health, upload, processing, archive and downloads.
 5. Use a separate MongoDB database and backend project for Preview deployments so test data cannot modify production records.
 
-The frontend proxies /api/backend/* to the backend's /api/* endpoints. This keeps browser requests same-origin and forwards the signed session cookie.
+The frontend proxies /api/backend/* to the backend's /api/* endpoints. This keeps browser requests same-origin. Authentication has been removed from the frontend, backend API and direct-upload authorization route.
 
 ## Local development
 
@@ -52,9 +50,13 @@ Frontend:
 
 For deployment-equivalent testing, use Vercel CLI with the corresponding linked project and environment variables.
 
+## Public access and private file storage
+
+**Security warning:** This deployment is intentionally unauthenticated. Anyone who can reach the public URL can call the API, process files, access data exposed by API endpoints, and invoke archive, template, settings and stock-adjustment operations. Private Blob storage protects raw object URLs, but it does not make the application or its API private. Do not connect production inventory or confidential supplier data unless this public access is intentional. Add an access-control layer (for example, Vercel Deployment Protection or application-level authentication) before using sensitive operational data.
+
 ## Private file uploads
 
-Uploads use Vercel Blob private storage. The authenticated Next.js route issues a short-lived, path-scoped private PUT URL using Vercel Blob Signed URLs. The browser uploads directly to the private store, then sends only the pathname to FastAPI. The signed URL is limited to one PUT, one content type, one pathname, a 15-minute expiry and a 50 MB maximum; temporary source blobs expire after one day. This avoids the standard Vercel Function request-body limit without exposing a store token to the browser. Connect the same private Blob store to both Vercel projects.
+Uploads use Vercel Blob private storage. The public Next.js route issues a short-lived, path-scoped private PUT URL using Vercel Blob Signed URLs. The browser uploads directly to the private store, then sends only the pathname to FastAPI. The signed URL is limited to one PUT, one content type, one pathname, a 15-minute expiry and a 50 MB maximum; temporary source blobs expire after one day. This avoids the standard Vercel Function request-body limit without exposing a store token to the browser. Connect the same private Blob store to both Vercel projects.
 
 ## Important runtime limits
 

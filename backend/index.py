@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hmac
 import io
 import json
 import zipfile
@@ -11,8 +10,8 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import JSONResponse, Response
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import Response
 
 BACKEND = Path(__file__).resolve().parent
 if str(BACKEND) not in sys.path:
@@ -92,29 +91,6 @@ def health() -> dict[str, Any]:
         ok, _detail = store.check()
         database = "connected" if ok else "unavailable"
     return {"ok": True, "service": "stk-adj-api", "version": "2.0.0", "database": database}
-
-
-@app.post("/api/auth/verify")
-def verify_pin(payload: dict[str, str], request: Request) -> dict[str, bool]:
-    supplied = payload.get("pin", "")
-    configured = os.getenv("APP_PIN", "")
-    store = get_store()
-    if store is not None:
-        try:
-            configured = store.get_settings().get("pin") or configured
-        except Exception:
-            pass
-    if not configured:
-        raise HTTPException(503, "Set APP_PIN in Vercel environment variables or configure the PIN in MongoDB settings.")
-    tries = int(request.session.get("pin_tries", 0))
-    if tries >= 5:
-        raise HTTPException(429, "Too many PIN attempts. Start a new browser session.")
-    if not supplied or not hmac.compare_digest(str(supplied), str(configured)):
-        request.session["pin_tries"] = tries + 1
-        raise HTTPException(401, "Incorrect PIN.")
-    request.session["pin_tries"] = 0
-    request.session["authed"] = True
-    return {"authenticated": True}
 
 
 @app.post("/api/converters/pdf")
@@ -488,29 +464,6 @@ def build_negative_adjustments(payload: dict[str, Any]) -> Response:
         raise
     except Exception as exc:
         raise HTTPException(422, f"Adjustment workbook generation failed: {type(exc).__name__}: {exc}") from exc
-
-@app.get("/api/auth/session")
-def auth_session(request: Request) -> dict[str, bool]:
-    return {"authenticated": bool(request.session.get("authed"))}
-
-@app.post("/api/auth/logout")
-def auth_logout(request: Request) -> dict[str, bool]:
-    request.session.clear()
-    return {"authenticated": False}
-
-@app.middleware("http")
-async def require_workspace_auth(request: Request, call_next):
-    public_paths = {"/api/health", "/api/auth/verify", "/api/auth/session"}
-    if request.url.path.startswith("/api/") and request.url.path not in public_paths:
-        if not request.session.get("authed"):
-            return JSONResponse({"detail": "Authentication required."}, status_code=401)
-    return await call_next(request)
-
-from starlette.middleware.sessions import SessionMiddleware
-if os.getenv("VERCEL") and not os.getenv("SESSION_SECRET"):
-    raise RuntimeError("SESSION_SECRET must be configured for the Vercel backend project.")
-_session_secret = os.getenv("SESSION_SECRET") or "local-development-only-change-me"
-app.add_middleware(SessionMiddleware, secret_key=_session_secret, same_site="lax", https_only=bool(os.getenv("VERCEL")))
 
 def _mongo_json(value: Any) -> Any:
     from datetime import datetime
