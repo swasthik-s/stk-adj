@@ -32,7 +32,7 @@ This repository is deployed as two Vercel projects. This avoids route collisions
 4. Open the frontend deployment. The workspace is public and does not require a PIN or session. Test health, upload, processing, archive and downloads.
 5. Use a separate MongoDB database and backend project for Preview deployments so test data cannot modify production records.
 
-The frontend proxies /api/backend/* to the backend's /api/* endpoints. This keeps browser requests same-origin. Authentication has been removed from the frontend, backend API and direct-upload authorization route.
+In Vercel project routing, send `/api/backend/(.*)` to the FastAPI backend and leave all other paths (including `/api/blob/upload`) on the Next.js frontend. The backend strips the `/backend` service prefix so `/api/backend/health` maps to its internal `/api/health` route. Authentication has been removed from the frontend, backend API and direct-upload authorization route.
 
 ## Local development
 
