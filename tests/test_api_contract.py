@@ -1,5 +1,5 @@
 from fastapi.testclient import TestClient
-from backend.api.index import app
+from backend.index import app
 
 def authenticated_client(monkeypatch):
     monkeypatch.setenv("APP_PIN", "test-pin-1234")
