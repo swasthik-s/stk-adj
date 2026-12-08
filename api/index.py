@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import hmac
 import io
+import json
+import zipfile
 import os
 import sys
 from pathlib import Path
@@ -16,7 +18,7 @@ BACKEND = ROOT / "backend"
 if str(BACKEND) not in sys.path:
     sys.path.insert(0, str(BACKEND))
 
-from core import item_templates, matching_engine, negative_stock, xlsx_template
+from core import image_pipeline, item_templates, matching_engine, negative_stock, pdf_pipeline, xlsx_template
 from core.mongo_store import MongoStore
 
 app = FastAPI(title="STK-ADJ API", version="2.0.0")
@@ -89,73 +91,73 @@ def verify_pin(payload: dict[str, str], request: Request) -> dict[str, bool]:
 
 
 @app.post("/api/converters/pdf")
-async def pdf_to_excel(file: UploadFile = File(...)) -> Response:
+async def pdf_to_excel(
+    file: UploadFile = File(...),
+    only_data: bool = Form(True),
+    merge_same: bool = Form(True),
+    prefix: str = Form("SML"),
+    dpi: int = Form(300),
+) -> Response:
     raw = await read_upload(file, {".pdf"})
     try:
-        import pdfplumber
-        tables: list[pd.DataFrame] = []
-        extracted_text: list[list[Any]] = []
-        with pdfplumber.open(io.BytesIO(raw)) as pdf:
-            for page_number, page in enumerate(pdf.pages, 1):
-                for table in page.extract_tables() or []:
-                    rows = [[str(cell or "").strip() for cell in row] for row in table]
-                    rows = [row for row in rows if any(row)]
-                    if rows:
-                        tables.append(pd.DataFrame(rows[1:], columns=rows[0]) if len(rows) > 1 else pd.DataFrame(rows))
-                for line in (page.extract_text() or "").splitlines():
-                    if line.strip():
-                        extracted_text.append([page_number, line.strip()])
-        output = io.BytesIO()
-        with pd.ExcelWriter(output, engine="openpyxl") as writer:
-            for index, frame in enumerate(tables[:20], 1):
-                frame.to_excel(writer, index=False, sheet_name=f"Table {index}")
-            if extracted_text:
-                pd.DataFrame(extracted_text, columns=["Page", "Extracted text"]).to_excel(writer, index=False, sheet_name="Text")
-            if not tables and not extracted_text:
-                pd.DataFrame([{"Status": "No selectable text or tables found. Scanned-PDF OCR parity is pending."}]).to_excel(writer, index=False, sheet_name="Result")
-        filename = (Path(file.filename or "document").stem[:80] or "document") + ".xlsx"
-        return workbook_response(output.getvalue(), filename)
+        files, summary = pdf_pipeline.process_pdf(
+            raw, file.filename or "document", only_data, merge_same,
+            prefix.strip() or "SML", max(120, min(400, dpi)),
+        )
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
+            for name, data in files.items():
+                bundle.writestr(name, data)
+            bundle.writestr("STK-ADJ-PDF-Summary.json", json.dumps(summary, ensure_ascii=False, indent=2))
+        return Response(
+            archive.getvalue(), media_type="application/zip",
+            headers={"Content-Disposition": 'attachment; filename="STK-ADJ-PDF-Exports.zip"',
+                     "X-STK-ADJ-Pages": str(summary["pages"]),
+                     "X-STK-ADJ-Invoice-Lines": str(summary["invoice_lines"]),
+                     "X-STK-ADJ-OCR-Pages": str(len(summary["ocr_pages"])),
+                     "X-STK-ADJ-Import-Withheld": str(summary["ocr_import_withheld"]).lower()},
+        )
     except Exception as exc:
-        raise HTTPException(422, f"PDF extraction failed: {type(exc).__name__}: {exc}") from exc
+        raise HTTPException(422, f"PDF processing failed: {type(exc).__name__}: {exc}") from exc
+
+
+@app.post("/api/converters/image/analyze")
+async def analyze_image(file: UploadFile = File(...), mode: str = Form("Only Table")) -> dict[str, Any]:
+    raw = await read_upload(file, {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".gif"})
+    try:
+        frame, raw_text, dimensions = image_pipeline.analyze_image(raw, mode)
+        rows = json.loads(frame.to_json(orient="records"))
+        return {"columns": list(frame.columns), "rows": rows, "raw_text": raw_text,
+                "width": dimensions[0], "height": dimensions[1],
+                "source_name": Path(file.filename or "image").stem}
+    except Exception as exc:
+        raise HTTPException(422, f"Image OCR failed: {type(exc).__name__}: {exc}") from exc
+
+
+@app.post("/api/converters/image/export")
+def export_image(payload: dict[str, Any]) -> Response:
+    try:
+        frame = pd.DataFrame(payload.get("rows", []), columns=payload.get("columns") or None)
+        output = io.BytesIO()
+        stem = re.sub(r"[^A-Za-z0-9_-]+", "_", str(payload.get("filename", "image")))[:48] or "image"
+        with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as bundle:
+            bundle.writestr(stem + ".xlsx", image_pipeline.xlsx_bytes(frame))
+            bundle.writestr(stem + ".csv", frame.to_csv(index=False).encode("utf-8-sig"))
+            bundle.writestr(stem + ".txt", frame.to_csv(index=False, sep="\\t").encode("utf-8"))
+            bundle.writestr(stem + "_raw.txt", str(payload.get("raw_text", "")).encode("utf-8"))
+        return Response(output.getvalue(), media_type="application/zip",
+                        headers={"Content-Disposition": 'attachment; filename="STK-ADJ-Image-Exports.zip"'})
+    except Exception as exc:
+        raise HTTPException(422, f"Image export failed: {type(exc).__name__}: {exc}") from exc
 
 
 @app.post("/api/converters/image")
-async def image_to_excel(file: UploadFile = File(...)) -> Response:
-    raw = await read_upload(file, {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"})
+async def image_to_excel(file: UploadFile = File(...), mode: str = Form("Only Table")) -> Response:
+    raw = await read_upload(file, {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".gif"})
     try:
-        import numpy as np
-        from PIL import Image
-        from rapidocr import RapidOCR
-
-        image = np.array(Image.open(io.BytesIO(raw)).convert("RGB"))
-        result = RapidOCR()(image)
-        boxes = getattr(result, "boxes", None) or []
-        texts = getattr(result, "txts", None) or []
-        tokens = []
-        for box, text in zip(boxes, texts):
-            xs = [float(point[0]) for point in box]
-            ys = [float(point[1]) for point in box]
-            tokens.append((sum(ys) / len(ys), min(xs), max(xs), str(text)))
-        tokens.sort(key=lambda item: (item[0], item[1]))
-        groups: list[list[tuple[float, float, float, str]]] = []
-        for token in tokens:
-            row = next((candidate for candidate in reversed(groups)
-                        if abs(sum(item[0] for item in candidate) / len(candidate) - token[0]) <= 14), None)
-            if row is None:
-                groups.append([token])
-            else:
-                row.append(token)
-        rows = []
-        for row in groups:
-            row.sort(key=lambda item: item[1])
-            rows.append([item[3] for item in row])
-        output = io.BytesIO()
-        with pd.ExcelWriter(output, engine="openpyxl") as writer:
-            width = max((len(row) for row in rows), default=1)
-            pd.DataFrame([row + [""] * (width - len(row)) for row in rows]).to_excel(writer, index=False, header=False, sheet_name="Extracted")
-            pd.DataFrame([[item[3]] for item in tokens], columns=["OCR text"]).to_excel(writer, index=False, sheet_name="Raw OCR")
+        frame, _raw_text, _dimensions = image_pipeline.analyze_image(raw, mode)
         filename = (Path(file.filename or "image").stem[:80] or "image") + ".xlsx"
-        return workbook_response(output.getvalue(), filename)
+        return workbook_response(image_pipeline.xlsx_bytes(frame), filename)
     except Exception as exc:
         raise HTTPException(422, f"Image OCR failed: {type(exc).__name__}: {exc}") from exc
 
