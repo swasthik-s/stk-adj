@@ -654,8 +654,11 @@ async def analyze_negative_stock_blob(payload: dict[str, Any]) -> dict[str, Any]
         records = lambda frame: [] if frame is None or frame.empty else json.loads(frame.to_json(orient="records"))
         return {"summary": {"master_items": int(len(master)), "negative_lines": int(len(negatives)),
                             "negative_value": round(float(negatives["val"].sum()), 2),
+                            "units_short": round(float(negatives["qty"].sum()), 2),
+                            "avg_per_line": round(float(negatives["val"].sum()) / max(len(negatives), 1), 2),
                             "candidate_count": int(len(candidates)), "combo_review_count": int(len(combos)),
                             "swap_count": int(len(swaps))},
+                "by_category": records(negatives.groupby("category", dropna=False).agg(lines=("val", "size"), units=("qty", "sum"), value=("val", "sum")).reset_index().sort_values("value")),
                 "candidates": records(candidates), "combos": records(combos), "swaps": records(swaps),
                 "session_id": session_id, "run_id": run_id}
     except Exception as exc:
