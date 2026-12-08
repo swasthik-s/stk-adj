@@ -77,8 +77,13 @@ def verify_pin(payload: dict[str, str], request: Request) -> dict[str, bool]:
             pass
     if not configured:
         raise HTTPException(503, "Set APP_PIN in Vercel environment variables or configure the PIN in MongoDB settings.")
+    tries = int(request.session.get("pin_tries", 0))
+    if tries >= 5:
+        raise HTTPException(429, "Too many PIN attempts. Start a new browser session.")
     if not supplied or not hmac.compare_digest(str(supplied), str(configured)):
+        request.session["pin_tries"] = tries + 1
         raise HTTPException(401, "Incorrect PIN.")
+    request.session["pin_tries"] = 0
     request.session["authed"] = True
     return {"authenticated": True}
 
