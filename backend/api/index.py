@@ -732,7 +732,7 @@ async def add_manual_negative_pair(payload: dict[str, Any]) -> dict[str, Any]:
         negative_map = dict(zip(negatives["bc"].astype(str), negatives["qty"]))
         candidate = {
             "par_bc": source_barcode, "par_desc": source["Item Name"],
-            "par_cost": float(source["cost"]), "par_stock": float(source["stock"]),
+            "par_cost": 0.0 if pd.isna(source["cost"]) else float(source["cost"]), "par_stock": 0.0 if pd.isna(source["stock"]) else float(source["stock"]),
             "neg_bc": target_barcode, "neg_desc": target["Item Name"],
             "neg_qty": float(negative_map.get(target_barcode, 0)),
             "neg_val": 0.0, "conv": float(payload.get("conversion", 1)),
