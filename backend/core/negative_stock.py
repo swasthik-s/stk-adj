@@ -1,6 +1,6 @@
 """
 Negative Stock Adjustment Tool - Shams Al Madina
-Streamlit app.  Run locally:  streamlit run app.py
+Web processing module; UI-independent business logic extracted from the original application.
 """
 
 import io
@@ -9,10 +9,8 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass
 
-import altair as alt
-import pandas as pd
-import streamlit as st
 
+import pandas as pd
 
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
