@@ -2,7 +2,7 @@
 
 This directory is the root directory for the separate Vercel backend project.
 
-- Entrypoint: main.py
+- Entrypoint: api/index.py
 - Dependencies: requirements.txt
 - Python: 3.12
 - API prefix: /api/*
