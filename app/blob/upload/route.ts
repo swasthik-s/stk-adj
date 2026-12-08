@@ -40,8 +40,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ pathname, presignedUrl: signed.presignedUrl, validUntil });
   } catch (error) {
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Could not authorize private upload." },
-      { status: 400 },
+      { error: "Could not authorize private upload.", diagnostic: error instanceof Error ? error.message : String(error) },
+      { status: 500 },
     );
   }
 }

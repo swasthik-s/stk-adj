@@ -1,3 +1,4 @@
+
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "services": {
@@ -7,10 +8,17 @@
     },
     "backend": {
       "root": "backend",
+      "entrypoint": "index:app",
       "framework": "fastapi"
     }
   },
   "rewrites": [
+    {
+      "source": "/blob/(.*)",
+      "destination": {
+        "service": "app"
+      }
+    },
     {
       "source": "/api/(.*)",
       "destination": {

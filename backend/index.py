@@ -21,6 +21,8 @@ from core import image_pipeline, item_templates, master_audit, matching_engine, 
 from core.mongo_store import MongoStore
 
 app = FastAPI(title="STK-ADJ API", version="2.0.0")
+
+
 MAX_UPLOAD_BYTES = 4 * 1024 * 1024
 
 
@@ -266,7 +268,9 @@ def read_settings() -> dict[str, Any]:
     store = get_store()
     if store is None:
         raise HTTPException(503, "MongoDB is not configured or unavailable.")
-    return store.get_settings()
+    settings = store.get_settings()
+    settings.pop("pin", None)
+    return settings
 
 
 @app.put("/api/settings")
@@ -525,18 +529,6 @@ def download_archive_file(batch_id: str, filename: str) -> Response:
     if data is None: raise HTTPException(404, 'Archived file not found.')
     safe_name = Path(filename).name
     return Response(data, media_type='application/octet-stream', headers={'Content-Disposition': f'attachment; filename="{safe_name}"'})
-
-@app.put("/api/settings/pin")
-def update_access_pin(payload: dict[str, str]) -> dict[str, bool]:
-    new_pin = str(payload.get("new_pin", "")).strip()
-    if len(new_pin) < 4 or len(new_pin) > 32:
-        raise HTTPException(422, "PIN must contain between 4 and 32 characters.")
-    store = get_store()
-    if store is None:
-        raise HTTPException(503, "Configure MongoDB to persist a new application PIN.")
-    if not store.save_settings({"pin": new_pin}):
-        raise HTTPException(500, "PIN could not be saved.")
-    return {"saved": True}
 
 @app.post("/api/converters/pdf/blob")
 async def pdf_to_excel_blob(payload: dict[str, Any]) -> Response:

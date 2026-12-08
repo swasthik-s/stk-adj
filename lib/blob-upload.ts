@@ -4,14 +4,20 @@ export async function uploadPrivateFile(
 ): Promise<{ pathname: string }> {
   const safeName = file.name.replace(/[^A-Za-z0-9._-]/g, "_").slice(-120) || "upload.bin";
   const contentType = file.type || "application/octet-stream";
-  const authorization = await fetch("/api/blob/upload", {
+  const authorization = await fetch("/blob/upload", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ filename: safeName, contentType, size: file.size }),
   });
-  const grant = await authorization.json();
+  const responseText = await authorization.text();
+  let grant: { pathname?: string; presignedUrl?: string; error?: string; diagnostic?: string } = {};
+  try { grant = responseText ? JSON.parse(responseText) : {}; }
+  catch { throw new Error(`Upload authorization returned HTTP ${authorization.status} with an invalid response.`); }
   if (!authorization.ok) {
-    throw new Error(grant.error || "Could not authorize private upload.");
+    throw new Error([grant.error, grant.diagnostic].filter(Boolean).join(" — ") || `Could not authorize private upload (HTTP ${authorization.status}).`);
+  }
+  if (!grant.pathname || !grant.presignedUrl) {
+    throw new Error("Upload authorization response is missing its signed URL or pathname.");
   }
 
   await new Promise<void>((resolve, reject) => {

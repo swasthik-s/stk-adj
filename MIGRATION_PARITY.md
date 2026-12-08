@@ -34,8 +34,8 @@ The repository also contains substantial stock-adjustment, audit, templates, his
 | Master audit | `views/master_audit.py` | CSV import/mapping, overview, negative, below-cost, data issues, healthy and all-items tables, filters, reports | Partial — classifications, mapping, filters and Excel export ported; compare against original audit outputs |
 | Item request sheets | `views/templates.py`, `item_templates.py` | Creation, activation, description update; GP% calculation; warnings; reference numbering; PDF generation; save/reopen/edit/delete | Partial — PDF generation, reference numbering and saved-template CRUD ported; full field/format parity pending |
 | Uploaded Excel layouts | `views/templates.py`, `xlsx_template.py` | Template upload, workbook/sheet selection, automatic detection, manual field mapping, capacity/ruling detection, sample test, fill, formatting and PDF conversion | Partial — scan/fill and saved-layout CRUD ported; visual mapping, sample validation and PDF conversion pending |
-| Settings | `views/settings.py`, `mongo_store.py` | Store health/diagnostics, retention, pruning, autosave switches, signatory/default values, matching thresholds, PIN change and sign-out | Partial — settings JSON, PIN, storage diagnostics and pruning ported; verify every original setting/default |
-| Authentication | `auth.py` | PIN validation, configured DB/secrets PIN priority, attempt limit, authenticated session and sign-out | Partial — PIN login, signed session cookie, sign-out and attempt limit ported; production security review pending |
+| Settings | `views/settings.py`, `mongo_store.py` | Store health/diagnostics, retention, pruning, autosave switches, signatory/default values and matching thresholds | Partial — settings JSON, storage diagnostics and pruning ported; verify every original setting/default. PIN controls were removed with authentication |
+| Authentication | `auth.py` | PIN validation, configured DB/secrets PIN priority, attempt limit, authenticated session and sign-out | Removed by explicit product decision — application and API are public; do not treat this deployment as private |
 | Persistence compatibility | `mongo_store.py` | Preserve existing MongoDB database/collections and records: settings, sessions, snapshots, runs, batches, templates, layouts, binary files and reference counter | Partial — original MongoDB store and collections retained; staging-database compatibility test pending |
 | Excel template engine | `xlsx_template.py` | Keep barcode text formatting, formulas, row insertion, merged cells, styles, print areas and page setup | Core preserved; web integration partially ported |
 | Item sheet PDF engine | `item_templates.py` | Keep layouts, GP%/warning rules, signatures and printable output | Core preserved; web integration partially ported |
@@ -55,10 +55,10 @@ The repository also contains substantial stock-adjustment, audit, templates, his
 
 - Frontend: Next.js + TypeScript + Tailwind, deployed to Vercel.
 - Frontend deployment: Next.js Vercel project at the repository root.
-- Backend deployment: separate FastAPI/Python 3.12 Vercel project with Root Directory set to backend/.
-- Same-origin API proxy: Next.js rewrites /api/backend/* to the FastAPI project's /api/* routes; this avoids relying on Vercel Services private beta or conflicting /api route handlers.
+- Deployment: one Vercel Services project with a Next.js frontend service and FastAPI/Python 3.12 backend service.
+- Routing: `/api/*` to FastAPI, `/blob/*` to the Next.js upload-grant handler, and remaining routes to Next.js.
 - Durable data: existing MongoDB Atlas database, preserving collection names and document compatibility.
-- Durable file storage: preserve existing MongoDB binary records; use authenticated private Vercel Blob uploads for new source documents and large files.
+- Durable file storage: preserve existing MongoDB binary records; use short-lived signed URLs for direct private Vercel Blob uploads. The upload-grant route is public and rate limiting/abuse controls remain a production task.
 - Long-running/large processing: Vercel Functions are request-driven and configured to 300 seconds for this backend. Jobs exceeding the plan limit require a durable queue/worker; do not run an infinite loop in a normal Function.
 - Secrets: Vercel environment variables, never committed credentials or fallback production PINs.
 
@@ -74,7 +74,7 @@ The repository also contains substantial stock-adjustment, audit, templates, his
 ### Stage 1 — platform foundation
 - [x] Next.js application shell and navigation.
 - [x] FastAPI API shell and health endpoint.
-- [x] Signed-cookie PIN authentication and session/logout API; production review remains.
+- [x] Authentication removed by explicit product decision; application and API are public.
 - [ ] MongoDB adapter with compatibility tests against existing data.
 - [x] Authenticated private Blob uploads and MongoDB-backed generated-file archive APIs.
 - [ ] CI, type checks, Python tests and deployment preview.
@@ -102,7 +102,7 @@ The repository also contains substantial stock-adjustment, audit, templates, his
 
 ### Stage 5 — settings, history and cutover
 - [ ] History and archive operations, including delete and restore.
-- [ ] Settings, retention/pruning, defaults and PIN management.
+- [ ] Settings, retention/pruning and defaults; PIN management is intentionally out of scope while the app is public.
 - [ ] Backward compatibility test with a copy of the current MongoDB database.
 - [ ] End-to-end parity test for every row in this register.
 - [ ] Verify Vercel deployment and all exports with real sample files.
