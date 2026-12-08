@@ -3,15 +3,22 @@ import io
 import re
 import pandas as pd
 import pdfplumber
-import numpy as np
-import pypdfium2 as pdfium
-from rapidocr import RapidOCR
-
-OCR_ENGINE = "rapidocr"
+try:
+    import numpy as np
+    import pypdfium2 as pdfium
+    from rapidocr import RapidOCR
+    OCR_ENGINE = "rapidocr"
+    OCR_ERROR = None
+except Exception as exc:
+    np, pdfium, RapidOCR = None, None, None
+    OCR_ENGINE = None
+    OCR_ERROR = f"{type(exc).__name__}: {exc}"
 _RAPID = None
 
 def _rapid():
     global _RAPID
+    if RapidOCR is None:
+        raise RuntimeError(OCR_ERROR or "RapidOCR is unavailable.")
     if _RAPID is None:
         _RAPID = RapidOCR()
     return _RAPID
@@ -264,6 +271,8 @@ def _rows_from_boxes(res, tol=14):
 
 
 def ocr_page(raw: bytes, index: int, dpi: int):
+    if pdfium is None or OCR_ENGINE is None:
+        raise RuntimeError(OCR_ERROR or "PDF OCR dependencies are unavailable.")
     doc = pdfium.PdfDocument(io.BytesIO(raw))
     img = doc[index].render(scale=dpi / 72).to_pil().convert("RGB")
     if OCR_ENGINE in ("rapidocr", "rapidocr_legacy"):
