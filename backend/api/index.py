@@ -683,3 +683,31 @@ async def fill_layout_blob(payload: dict[str, Any]) -> Response:
     except Exception as exc:
         raise HTTPException(422, f"Template fill failed: {type(exc).__name__}: {exc}") from exc
 
+
+@app.post("/api/negative-stock/verification/apply")
+async def apply_negative_verification(
+    file: UploadFile = File(...),
+    candidates_json: str = Form(...),
+) -> dict[str, Any]:
+    raw = await read_upload(file, {".xlsx"})
+    try:
+        candidates = json.loads(candidates_json)
+        verified = negative_stock.read_verification(raw)
+        lookup = {}
+        for record in verified.to_dict("records"):
+            key = str(record.get("KEY", ""))
+            lookup[key] = record
+        updated = []
+        for candidate in candidates:
+            key = str(candidate.get("neg_bc", "")) + "|" + str(candidate.get("par_bc", ""))
+            record = lookup.get(key, {})
+            candidate["verified"] = bool(record.get("_verified", False))
+            candidate["actual_shelf_qty"] = record.get("ACTUAL SHELF QTY")
+            candidate["staff_remarks"] = record.get("STAFF REMARKS")
+            updated.append(candidate)
+        return {"candidates": updated,
+                "verified_count": sum(1 for row in updated if row.get("verified")),
+                "rejected_count": sum(1 for row in updated if key in lookup and not row.get("verified"))}
+    except Exception as exc:
+        raise HTTPException(422, f"Verification import failed: {type(exc).__name__}: {exc}") from exc
+
