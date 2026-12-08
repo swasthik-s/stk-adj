@@ -713,3 +713,38 @@ async def apply_negative_verification(
     except Exception as exc:
         raise HTTPException(422, f"Verification import failed: {type(exc).__name__}: {exc}") from exc
 
+
+
+@app.post("/api/negative-stock/manual-pair")
+async def add_manual_negative_pair(payload: dict[str, Any]) -> dict[str, Any]:
+    master_raw, _ = await read_private_blob({"pathname": payload.get("master_pathname")}, {".csv"})
+    negative_raw, _ = await read_private_blob({"pathname": payload.get("negative_pathname")}, {".xlsx", ".xls"})
+    try:
+        master = negative_stock.load_master(master_raw)
+        negatives = negative_stock.load_negatives(negative_raw)
+        source_barcode = str(payload.get("source_barcode", "")).strip()
+        target_barcode = str(payload.get("target_barcode", "")).strip()
+        source = master.set_index("Item Barcode").to_dict("index").get(source_barcode)
+        target = master.set_index("Item Barcode").to_dict("index").get(target_barcode)
+        if source is None: raise HTTPException(422, "Source barcode not in masterlist.")
+        if target is None: raise HTTPException(422, "Target barcode not in masterlist.")
+        if source_barcode == target_barcode: raise HTTPException(422, "Source and target barcodes must be different.")
+        negative_map = dict(zip(negatives["bc"].astype(str), negatives["qty"]))
+        candidate = {
+            "par_bc": source_barcode, "par_desc": source["Item Name"],
+            "par_cost": float(source["cost"]), "par_stock": float(source["stock"]),
+            "neg_bc": target_barcode, "neg_desc": target["Item Name"],
+            "neg_qty": float(negative_map.get(target_barcode, 0)),
+            "neg_val": 0.0, "conv": float(payload.get("conversion", 1)),
+            "outers_needed": float(payload.get("outer_qty", 1)),
+            "kind": "Manual", "category": "MANUAL", "problems": "",
+            "use": True, "verified": False,
+        }
+        if candidate["conv"] <= 0 or candidate["outers_needed"] <= 0:
+            raise HTTPException(422, "Outer quantity and conversion must be greater than zero.")
+        return {"candidate": candidate}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(422, f"Manual pair failed: {type(exc).__name__}: {exc}") from exc
+
