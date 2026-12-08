@@ -1,52 +1,54 @@
-import { handleUpload, type HandleUploadBody } from "@vercel/blob/client";
+import { issueSignedToken, presignUrl } from "@vercel/blob";
 import { NextResponse } from "next/server";
+
+const MAX_BYTES = 50 * 1024 * 1024;
+const TYPES: Record<string, string[]> = {
+  ".pdf": ["application/pdf"],
+  ".csv": ["text/csv", "application/vnd.ms-excel", "application/octet-stream"],
+  ".xlsx": ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"],
+  ".xls": ["application/vnd.ms-excel"],
+  ".xlsm": ["application/vnd.ms-excel.sheet.macroEnabled.12"],
+  ".jpg": ["image/jpeg"], ".jpeg": ["image/jpeg"], ".png": ["image/png"],
+  ".webp": ["image/webp"], ".bmp": ["image/bmp"], ".tif": ["image/tiff"],
+  ".tiff": ["image/tiff"], ".gif": ["image/gif"],
+};
 
 export async function POST(request: Request) {
   try {
     const cookie = request.headers.get("cookie") || "";
     const sessionResponse = await fetch(new URL("/api/backend/auth/session", request.url), {
-      headers: { cookie },
-      cache: "no-store",
+      headers: { cookie }, cache: "no-store",
     });
-    if (!sessionResponse.ok) {
-      return NextResponse.json({ error: "Authentication required." }, { status: 401 });
-    }
-    const session = await sessionResponse.json();
-    if (!session.authenticated) {
+    if (!sessionResponse.ok || !(await sessionResponse.json()).authenticated) {
       return NextResponse.json({ error: "Authentication required." }, { status: 401 });
     }
 
-    const body = (await request.json()) as HandleUploadBody;
-    const result = await handleUpload({
-      body,
-      request,
-      onBeforeGenerateToken: async (pathname) => {
-        if (!pathname.startsWith("stk-adj/uploads/") || pathname.includes("..")) {
-          throw new Error("Invalid upload destination.");
-        }
-        return {
-          allowedContentTypes: [
-            "application/pdf",
-            "image/jpeg",
-            "image/png",
-            "image/webp",
-            "image/bmp",
-            "image/tiff",
-            "text/csv",
-            "application/vnd.ms-excel",
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            "application/vnd.ms-excel.sheet.macroEnabled.12",
-          ],
-          maximumSizeInBytes: 50 * 1024 * 1024,
-          addRandomSuffix: true,
-          tokenPayload: JSON.stringify({ app: "stk-adj", purpose: "document-processing" }),
-        };
-      },
+    const body = await request.json() as { filename?: string; contentType?: string; size?: number };
+    const filename = (body.filename || "upload.bin").replace(/[^A-Za-z0-9._-]/g, "_").slice(-120);
+    const extension = filename.slice(filename.lastIndexOf(".")).toLowerCase();
+    const contentType = body.contentType || "application/octet-stream";
+    const size = Number(body.size || 0);
+    if (!TYPES[extension] || !TYPES[extension].includes(contentType)) {
+      return NextResponse.json({ error: "File type is not allowed." }, { status: 415 });
+    }
+    if (!Number.isFinite(size) || size <= 0 || size > MAX_BYTES) {
+      return NextResponse.json({ error: "Files must be between 1 byte and 50 MB." }, { status: 413 });
+    }
+
+    const pathname = "stk-adj/uploads/" + crypto.randomUUID() + "-" + filename;
+    const validUntil = Date.now() + 15 * 60 * 1000;
+    const token = await issueSignedToken({
+      pathname,
+      operations: ["put"],
+      validUntil,
+      allowedContentTypes: [contentType],
+      maximumSizeInBytes: MAX_BYTES,
     });
-    return NextResponse.json(result);
+    const signed = await presignUrl(token, { pathname, operation: "put", validUntil });
+    return NextResponse.json({ pathname, presignedUrl: signed.presignedUrl, validUntil });
   } catch (error) {
     return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Upload authorization failed." },
+      { error: error instanceof Error ? error.message : "Could not authorize private upload." },
       { status: 400 },
     );
   }
