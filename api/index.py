@@ -50,6 +50,26 @@ async def read_upload(file: UploadFile, allowed: set[str]) -> bytes:
     return raw
 
 
+
+async def read_private_blob(payload: dict[str, Any], allowed: set[str], max_bytes: int = 50 * 1024 * 1024) -> tuple[bytes, str]:
+    pathname = str(payload.get("pathname", ""))
+    if not pathname.startswith("stk-adj/uploads/") or ".." in pathname.split("/"):
+        raise HTTPException(400, "Invalid private upload reference.")
+    suffix = Path(pathname).suffix.lower()
+    if suffix not in allowed:
+        raise HTTPException(415, f"Unsupported file type: {suffix or 'unknown'}")
+    try:
+        from vercel import blob
+        metadata = await blob.head_blob(pathname)
+        if metadata.size > max_bytes:
+            raise HTTPException(413, "File exceeds the processing size limit.")
+        result = await blob.get_blob(pathname, access="private")
+        return result.body, Path(pathname).name
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(422, f"Could not read private Blob upload: {type(exc).__name__}: {exc}") from exc
+
 def workbook_response(data: bytes, filename: str) -> Response:
     return Response(
         content=data,
@@ -591,3 +611,95 @@ def update_access_pin(payload: dict[str, str]) -> dict[str, bool]:
     if not store.save_settings({"pin": new_pin}):
         raise HTTPException(500, "PIN could not be saved.")
     return {"saved": True}
+
+@app.post("/api/converters/pdf/blob")
+async def pdf_to_excel_blob(payload: dict[str, Any]) -> Response:
+    raw, filename = await read_private_blob(payload, {".pdf"})
+    try:
+        files, summary = pdf_pipeline.process_pdf(
+            raw, filename, bool(payload.get("only_data", True)),
+            bool(payload.get("merge_same", True)), str(payload.get("prefix", "SML")),
+            max(120, min(400, int(payload.get("dpi", 300)))),
+        )
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
+            for name, data in files.items():
+                bundle.writestr(name, data)
+            bundle.writestr("STK-ADJ-PDF-Summary.json", json.dumps(summary, ensure_ascii=False, indent=2))
+        return Response(archive.getvalue(), media_type="application/zip",
+                        headers={"Content-Disposition": 'attachment; filename="STK-ADJ-PDF-Exports.zip"',
+                                 "X-STK-ADJ-Pages": str(summary["pages"]),
+                                 "X-STK-ADJ-Invoice-Lines": str(summary["invoice_lines"]),
+                                 "X-STK-ADJ-OCR-Pages": str(len(summary["ocr_pages"])),
+                                 "X-STK-ADJ-Import-Withheld": str(summary["ocr_import_withheld"]).lower()})
+    except Exception as exc:
+        raise HTTPException(422, f"PDF processing failed: {type(exc).__name__}: {exc}") from exc
+
+
+@app.post("/api/converters/image/blob/analyze")
+async def analyze_image_blob(payload: dict[str, Any]) -> dict[str, Any]:
+    raw, filename = await read_private_blob(payload, {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff", ".gif"}, 20 * 1024 * 1024)
+    try:
+        frame, raw_text, dimensions = image_pipeline.analyze_image(raw, str(payload.get("mode", "Only Table")))
+        return {"columns": list(frame.columns), "rows": json.loads(frame.to_json(orient="records")),
+                "raw_text": raw_text, "width": dimensions[0], "height": dimensions[1],
+                "source_name": Path(filename).stem}
+    except Exception as exc:
+        raise HTTPException(422, f"Image OCR failed: {type(exc).__name__}: {exc}") from exc
+
+
+@app.post("/api/audit/master/blob")
+async def audit_master_blob(payload: dict[str, Any]) -> dict[str, Any]:
+    raw, filename = await read_private_blob(payload, {".csv"})
+    upload = UploadFile(filename=filename, file=io.BytesIO(raw))
+    return await audit_master(upload)
+
+
+@app.post("/api/negative-stock/analyze/blob")
+async def analyze_negative_stock_blob(payload: dict[str, Any]) -> dict[str, Any]:
+    master_raw, master_name = await read_private_blob({"pathname": payload.get("master_pathname")}, {".csv"})
+    negative_raw, negative_name = await read_private_blob({"pathname": payload.get("negative_pathname")}, {".xlsx", ".xls"})
+    try:
+        master = negative_stock.load_master(master_raw)
+        negatives = negative_stock.load_negatives(negative_raw)
+        threshold = float(payload.get("threshold", 0.8))
+        candidates, combos = negative_stock.find_breaks(master, negatives, threshold, True)
+        master_index = master.set_index("Item Barcode").to_dict("index")
+        negative_map = dict(zip(negatives["bc"].astype(str), negatives["qty"]))
+        if len(candidates):
+            candidates["problems"] = candidates.apply(lambda row: "; ".join(negative_stock.validate(row, master_index, negative_map)), axis=1)
+            candidates["use"] = True
+        else:
+            candidates["problems"] = pd.Series(dtype=str)
+            candidates["use"] = pd.Series(dtype=bool)
+        swaps = negative_stock.find_swaps(master, negatives, 0.85, 0.97, 0.25) if payload.get("include_swaps") else pd.DataFrame()
+        session_id = None
+        run_id = None
+        store = get_store()
+        if store:
+            try:
+                ok, sid = store.save_session(neg_df=negatives, source={"master_file": master_name, "negative_file": negative_name}, settings={"threshold": threshold}, cand_df=candidates, note="web analysis")
+                if ok: session_id = sid
+                ok_run, rid = store.save_run(categories=sorted(negatives["category"].dropna().astype(str).unique().tolist()), mode="bundle-break", settings={"threshold": threshold}, candidates_df=candidates, combos_df=combos, note="STK-ADJ Web")
+                if ok_run: run_id = rid
+            except Exception:
+                pass
+        records = lambda frame: [] if frame is None or frame.empty else json.loads(frame.to_json(orient="records"))
+        return {"summary": {"master_items": int(len(master)), "negative_lines": int(len(negatives)),
+                            "negative_value": round(float(negatives["val"].sum()), 2),
+                            "candidate_count": int(len(candidates)), "combo_review_count": int(len(combos)),
+                            "swap_count": int(len(swaps))},
+                "candidates": records(candidates), "combos": records(combos), "swaps": records(swaps),
+                "session_id": session_id, "run_id": run_id}
+    except Exception as exc:
+        raise HTTPException(422, f"Negative-stock analysis failed: {type(exc).__name__}: {exc}") from exc
+
+
+@app.post("/api/layouts/scan/blob")
+async def scan_layout_blob(payload: dict[str, Any]) -> dict[str, Any]:
+    raw, _filename = await read_private_blob(payload, {".xlsx", ".xlsm"}, 25 * 1024 * 1024)
+    try:
+        return {"sheets": xlsx_template.sheet_names(raw), "layout": xlsx_template.scan(raw)}
+    except Exception as exc:
+        raise HTTPException(422, f"Template scan failed: {type(exc).__name__}: {exc}") from exc
+
