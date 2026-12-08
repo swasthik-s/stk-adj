@@ -8,9 +8,9 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 
 ROOT = Path(__file__).resolve().parents[1]
 BACKEND = ROOT / "backend"
@@ -73,7 +73,7 @@ def health() -> dict[str, Any]:
 
 
 @app.post("/api/auth/verify")
-def verify_pin(payload: dict[str, str]) -> dict[str, bool]:
+def verify_pin(payload: dict[str, str], request: Request) -> dict[str, bool]:
     supplied = payload.get("pin", "")
     configured = os.getenv("APP_PIN", "")
     store = get_store()
@@ -86,6 +86,7 @@ def verify_pin(payload: dict[str, str]) -> dict[str, bool]:
         raise HTTPException(503, "Set APP_PIN in Vercel environment variables or configure the PIN in MongoDB settings.")
     if not supplied or not hmac.compare_digest(str(supplied), str(configured)):
         raise HTTPException(401, "Incorrect PIN.")
+    request.session["authed"] = True
     return {"authenticated": True}
 
 
@@ -495,3 +496,14 @@ def build_negative_adjustments(payload: dict[str, Any]) -> Response:
         raise
     except Exception as exc:
         raise HTTPException(422, f"Adjustment workbook generation failed: {type(exc).__name__}: {exc}") from exc
+
+from starlette.middleware.sessions import SessionMiddleware
+_session_secret = os.getenv("SESSION_SECRET") or os.getenv("APP_PIN") or "local-development-only-change-me"
+app.add_middleware(SessionMiddleware, secret_key=_session_secret, same_site="lax", https_only=bool(os.getenv("VERCEL")))
+@app.middleware("http")
+async def require_workspace_auth(request: Request, call_next):
+    public_paths = {"/api/health", "/api/auth/verify", "/api/auth/session"}
+    if request.url.path.startswith("/api/") and request.url.path not in public_paths:
+        if not request.session.get("authed"):
+            return JSONResponse({"detail": "Authentication required."}, status_code=401)
+    return await call_next(request)
