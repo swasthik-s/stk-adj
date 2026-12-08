@@ -898,3 +898,26 @@ def delete_archive_batch(batch_id: str) -> dict[str, bool]:
     if not store.delete_batch(batch_id): raise HTTPException(404, "Batch could not be deleted.")
     return {"deleted": True}
 
+
+
+@app.get("/api/settings/storage")
+def storage_status() -> dict[str, Any]:
+    store = get_store()
+    if store is None: raise HTTPException(503, "MongoDB is not configured or unavailable.")
+    rows, total = store.storage()
+    settings = store.get_settings()
+    for row in rows:
+        row["expired_count"] = store.count_older(row["key"], settings.get("keep_" + row["key"], 0))
+        if row.get("oldest"): row["oldest"] = row["oldest"].isoformat()
+        if row.get("newest"): row["newest"] = row["newest"].isoformat()
+    return {"collections": rows, "bytes": total}
+
+
+@app.post("/api/settings/prune")
+def prune_storage(payload: dict[str, Any]) -> dict[str, Any]:
+    if payload.get("confirm") is not True:
+        raise HTTPException(400, "Explicit confirmation is required.")
+    store = get_store()
+    if store is None: raise HTTPException(503, "MongoDB is not configured or unavailable.")
+    return {"deleted": store.prune_all()}
+
