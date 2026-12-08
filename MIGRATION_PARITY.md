@@ -54,10 +54,12 @@ The repository also contains substantial stock-adjustment, audit, templates, his
 ## Target architecture
 
 - Frontend: Next.js + TypeScript + Tailwind, deployed to Vercel.
-- Request backend: FastAPI/Python on Vercel Functions for bounded request/response work.
+- Frontend deployment: Next.js Vercel project at the repository root.
+- Backend deployment: separate FastAPI/Python 3.12 Vercel project with Root Directory set to backend/.
+- Same-origin API proxy: Next.js rewrites /api/backend/* to the FastAPI project's /api/* routes; this avoids relying on Vercel Services private beta or conflicting /api route handlers.
 - Durable data: existing MongoDB Atlas database, preserving collection names and document compatibility.
-- Durable file storage: retain MongoDB binary storage for existing files initially; evaluate object storage for new large uploads after compatibility is tested.
-- Long-running/large processing: queue-backed worker. Vercel Daemons are a possible deployment option, but they are currently beta; worker deployment must be validated before depending on it. Do not run an infinite loop in a normal Vercel Function.
+- Durable file storage: preserve existing MongoDB binary records; use authenticated private Vercel Blob uploads for new source documents and large files.
+- Long-running/large processing: Vercel Functions are request-driven and configured to 300 seconds for this backend. Jobs exceeding the plan limit require a durable queue/worker; do not run an infinite loop in a normal Function.
 - Secrets: Vercel environment variables, never committed credentials or fallback production PINs.
 
 ## Migration stages and release gates
