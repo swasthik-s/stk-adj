@@ -813,3 +813,61 @@ def delete_item_template(template_id: str) -> dict[str, bool]:
     if not store.delete_template(template_id): raise HTTPException(404, "Template could not be deleted.")
     return {"deleted": True}
 
+
+
+@app.get("/api/layouts/saved")
+def list_saved_layouts() -> dict[str, Any]:
+    store = get_store()
+    if store is None: raise HTTPException(503, "MongoDB is not configured or unavailable.")
+    return {"items": [_mongo_json(item) for item in store.list_layouts()]}
+
+
+@app.post("/api/layouts/save")
+async def save_layout(payload: dict[str, Any]) -> dict[str, Any]:
+    store = get_store()
+    if store is None: raise HTTPException(503, "MongoDB is not configured or unavailable.")
+    workbook, filename = await read_private_blob({"pathname": payload.get("pathname")}, {".xlsx", ".xlsm"}, 25 * 1024 * 1024)
+    kind = str(payload.get("kind", ""))
+    if kind not in {"creation", "activation", "description"}:
+        raise HTTPException(422, "Layout kind must be creation, activation or description.")
+    ok, result = store.save_layout(kind=kind, layout=payload.get("layout", {}),
+                                   workbook=workbook, filename=filename,
+                                   note=str(payload.get("note", "")))
+    if not ok: raise HTTPException(500, str(result))
+    return {"saved": True, "kind": kind, "filename": filename}
+
+
+@app.get("/api/layouts/saved/{kind}")
+def get_saved_layout(kind: str) -> dict[str, Any]:
+    store = get_store()
+    if store is None: raise HTTPException(503, "MongoDB is not configured or unavailable.")
+    item = store.get_layout(kind)
+    if item is None: raise HTTPException(404, "Saved layout not found.")
+    return {"kind": item.get("kind"), "layout": item.get("layout", {}),
+            "filename": item.get("filename"), "note": item.get("note"),
+            "at": item.get("at").isoformat() if item.get("at") else None}
+
+
+@app.post("/api/layouts/fill/saved/{kind}")
+def fill_saved_layout(kind: str, payload: dict[str, Any]) -> Response:
+    store = get_store()
+    if store is None: raise HTTPException(503, "MongoDB is not configured or unavailable.")
+    item = store.get_layout(kind)
+    if item is None or not item.get("workbook"): raise HTTPException(404, "Saved layout workbook not found.")
+    try:
+        output = xlsx_template.fill(item["workbook"], payload.get("layout", item.get("layout", {})),
+                                    payload.get("header", {}), payload.get("rows", []),
+                                    gp_values=payload.get("gp_values"), blanks=payload.get("blanks"),
+                                    page_fit=bool(payload.get("page_fit", True)))
+        return workbook_response(output, payload.get("filename", "completed-template.xlsx"))
+    except Exception as exc:
+        raise HTTPException(422, f"Saved template fill failed: {type(exc).__name__}: {exc}") from exc
+
+
+@app.delete("/api/layouts/saved/{kind}")
+def delete_saved_layout(kind: str) -> dict[str, bool]:
+    store = get_store()
+    if store is None: raise HTTPException(503, "MongoDB is not configured or unavailable.")
+    if not store.delete_layout(kind): raise HTTPException(404, "Saved layout could not be deleted.")
+    return {"deleted": True}
+
