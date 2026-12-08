@@ -35,7 +35,7 @@ ALIAS = {
     "AFTER": ["AFTER VAT AMT", "AFTER VAT", "GROSS"],
 }
 
-    NUMTOK = re.compile(r"^[\d,]+(?:\.\d+)?$")
+NUMTOK = re.compile(r"^[\d,]+(?:\.\d+)?$")
 
 def _clean(x):
     return re.sub(r"\s+", " ", str(x or "")).strip()
