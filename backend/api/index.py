@@ -702,12 +702,14 @@ async def apply_negative_verification(
             key = str(candidate.get("neg_bc", "")) + "|" + str(candidate.get("par_bc", ""))
             record = lookup.get(key, {})
             candidate["verified"] = bool(record.get("_verified", False))
-            candidate["actual_shelf_qty"] = record.get("ACTUAL SHELF QTY")
-            candidate["staff_remarks"] = record.get("STAFF REMARKS")
+            actual = record.get("ACTUAL SHELF QTY")
+            remarks = record.get("STAFF REMARKS")
+            candidate["actual_shelf_qty"] = None if pd.isna(actual) else actual
+            candidate["staff_remarks"] = None if pd.isna(remarks) else remarks
             updated.append(candidate)
         return {"candidates": updated,
                 "verified_count": sum(1 for row in updated if row.get("verified")),
-                "rejected_count": sum(1 for row in updated if key in lookup and not row.get("verified"))}
+                "rejected_count": sum(1 for row in updated if (str(row.get("neg_bc", "")) + "|" + str(row.get("par_bc", ""))) in lookup and not row.get("verified"))}
     except Exception as exc:
         raise HTTPException(422, f"Verification import failed: {type(exc).__name__}: {exc}") from exc
 
