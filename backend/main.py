@@ -58,12 +58,22 @@ async def read_private_blob(payload: dict[str, Any], allowed: set[str], max_byte
     if suffix not in allowed:
         raise HTTPException(415, f"Unsupported file type: {suffix or 'unknown'}")
     try:
-        from vercel import blob
-        metadata = await blob.head_blob(pathname)
-        if metadata.size > max_bytes:
+        from vercel.blob import AsyncBlobClient
+        client = AsyncBlobClient()
+        metadata = await client.head(pathname)
+        if metadata.size is not None and metadata.size > max_bytes:
             raise HTTPException(413, "File exceeds the processing size limit.")
-        result = await blob.get_blob(pathname, access="private")
-        return result.body, Path(pathname).name
+        result = await client.get(pathname, access="private")
+        if result is None or result.status_code != 200 or result.stream is None:
+            raise HTTPException(404, "Private upload not found.")
+        chunks = []
+        total = 0
+        async for chunk in result.stream:
+            total += len(chunk)
+            if total > max_bytes:
+                raise HTTPException(413, "File exceeds the processing size limit.")
+            chunks.append(chunk)
+        return b"".join(chunks), Path(pathname).name
     except HTTPException:
         raise
     except Exception as exc:
