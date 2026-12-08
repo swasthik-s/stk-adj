@@ -48,3 +48,10 @@
 - Deploy both Vercel projects and complete end-to-end testing before changing the primary URL.
 
 An API endpoint alone does not complete a feature. Update this register only after the frontend workflow, business-rule parity, output parity and persistence behaviour have been tested.
+
+## Validation status
+
+- A GitHub Actions workflow has been added for the Next.js production build and Python regression tests.
+- No successful CI run is recorded yet; the latest run did not execute job steps, so build and test results remain unverified.
+- No Vercel deployment has been created from this branch. Both Vercel projects still require environment configuration and deployment.
+- The Streamlit `main` branch remains the production fallback.
