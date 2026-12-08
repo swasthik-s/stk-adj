@@ -497,9 +497,15 @@ def build_negative_adjustments(payload: dict[str, Any]) -> Response:
     except Exception as exc:
         raise HTTPException(422, f"Adjustment workbook generation failed: {type(exc).__name__}: {exc}") from exc
 
-from starlette.middleware.sessions import SessionMiddleware
-_session_secret = os.getenv("SESSION_SECRET") or os.getenv("APP_PIN") or "local-development-only-change-me"
-app.add_middleware(SessionMiddleware, secret_key=_session_secret, same_site="lax", https_only=bool(os.getenv("VERCEL")))
+@app.get("/api/auth/session")
+def auth_session(request: Request) -> dict[str, bool]:
+    return {"authenticated": bool(request.session.get("authed"))}
+
+@app.post("/api/auth/logout")
+def auth_logout(request: Request) -> dict[str, bool]:
+    request.session.clear()
+    return {"authenticated": False}
+
 @app.middleware("http")
 async def require_workspace_auth(request: Request, call_next):
     public_paths = {"/api/health", "/api/auth/verify", "/api/auth/session"}
@@ -507,3 +513,7 @@ async def require_workspace_auth(request: Request, call_next):
         if not request.session.get("authed"):
             return JSONResponse({"detail": "Authentication required."}, status_code=401)
     return await call_next(request)
+
+from starlette.middleware.sessions import SessionMiddleware
+_session_secret = os.getenv("SESSION_SECRET") or os.getenv("APP_PIN") or "local-development-only-change-me"
+app.add_middleware(SessionMiddleware, secret_key=_session_secret, same_site="lax", https_only=bool(os.getenv("VERCEL")))
