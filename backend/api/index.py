@@ -751,3 +751,61 @@ async def add_manual_negative_pair(payload: dict[str, Any]) -> dict[str, Any]:
     except Exception as exc:
         raise HTTPException(422, f"Manual pair failed: {type(exc).__name__}: {exc}") from exc
 
+
+
+@app.get("/api/item-templates")
+def list_item_templates(kind: str | None = None) -> dict[str, Any]:
+    store = get_store()
+    if store is None: raise HTTPException(503, "MongoDB is not configured or unavailable.")
+    return {"items": [_mongo_json(item) for item in store.list_templates(kind=kind)]}
+
+
+@app.post("/api/item-templates/save")
+def save_item_template(payload: dict[str, Any]) -> dict[str, Any]:
+    store = get_store()
+    if store is None: raise HTTPException(503, "MongoDB is not configured or unavailable.")
+    try:
+        kind = str(payload["kind"])
+        header = payload.get("header", {})
+        rows = payload.get("rows", [])
+        date_key = re.sub(r"[^0-9]", "", str(header.get("date", "")))[-6:] or "000000"
+        ref = str(payload.get("ref") or store.next_template_ref(kind, date_key))
+        filename = str(payload.get("filename") or (ref + ".pdf"))
+        pdf = item_templates.build_pdf(kind, header, rows, ref=ref)
+        ok, result = store.save_template(kind=kind, ref=ref, header=header, rows=rows, pdf=pdf, filename=filename, note=str(payload.get("note", "")))
+        if not ok: raise HTTPException(500, str(result))
+        return {"saved": True, "id": result, "ref": ref, "filename": filename}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(422, f"Template save failed: {type(exc).__name__}: {exc}") from exc
+
+
+@app.get("/api/item-templates/{template_id}")
+def get_item_template(template_id: str) -> dict[str, Any]:
+    store = get_store()
+    if store is None: raise HTTPException(503, "MongoDB is not configured or unavailable.")
+    item = store.get_template(template_id)
+    if item is None: raise HTTPException(404, "Saved item template not found.")
+    item.pop("pdf", None)
+    return _mongo_json(item)
+
+
+@app.get("/api/item-templates/{template_id}/pdf")
+def get_item_template_pdf(template_id: str) -> Response:
+    store = get_store()
+    if store is None: raise HTTPException(503, "MongoDB is not configured or unavailable.")
+    item = store.get_template(template_id)
+    if item is None or not item.get("pdf"): raise HTTPException(404, "Saved PDF not found.")
+    filename = Path(item.get("filename") or "item-template.pdf").name
+    return Response(item["pdf"], media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
+@app.delete("/api/item-templates/{template_id}")
+def delete_item_template(template_id: str) -> dict[str, bool]:
+    store = get_store()
+    if store is None: raise HTTPException(503, "MongoDB is not configured or unavailable.")
+    if not store.delete_template(template_id): raise HTTPException(404, "Template could not be deleted.")
+    return {"deleted": True}
+
