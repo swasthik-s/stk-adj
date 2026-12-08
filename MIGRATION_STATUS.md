@@ -4,10 +4,10 @@
 
 ### Deployment foundation
 - Next.js 16 App Router frontend with TypeScript, Tailwind CSS and responsive dark workspace.
-- Separate FastAPI Python 3.12 backend project under backend/, intended as a second Vercel project from the same repository.
-- Next.js rewrite proxy under /api/backend/* to the backend /api/* routes.
-- Authenticated private Vercel Blob uploads; files are sent directly to storage rather than through a function request body.
-- Signed-cookie PIN authentication, session status, sign-out, attempt throttling and PIN update API.
+- One Vercel Services project with Next.js frontend and FastAPI Python 3.12 backend services.
+- Vercel Services routing: /api/* to FastAPI and /blob/* to the Next.js upload-grant route.
+- Public upload-grant endpoint issues short-lived signed URLs for private Vercel Blob uploads; file bytes bypass the function request body.
+- Authentication was intentionally removed; API and application are public.
 - MongoDB Atlas adapter preserving the existing stockadj collections and document schema.
 
 ### Processing engines and APIs
@@ -26,7 +26,7 @@
 
 ### Frontend workspaces
 - Overview and responsive navigation for all source modules.
-- PIN login screen and sign-out.
+- Direct public workspace entry; no PIN login or session.
 - PDF extraction workspace with processing options and ZIP export.
 - Image OCR workspace with clipboard paste, editable grid and multi-format export.
 - Negative-stock source upload, analysis, candidate filtering/selection, manual pair creation, verification export/import, saved-session restoration and adjustment ZIP workflow.
@@ -41,7 +41,7 @@
 - Complete snapshot restoration, matching-run detail parity, archive search/filtering and retention policy edge cases.
 - Verify settings autosave controls, signatories, all retention defaults and pruning results against original Streamlit behaviour.
 - Add robust session CSRF/origin checks, secure per-user authorization if multi-user access is introduced, upload expiry/cleanup and production security review.
-- Validate Vercel Blob private read/write configuration and large-file processing under the actual Vercel plan.
+- Validate private Vercel Blob credentials for both the Next.js upload-grant route and Python backend reader, plus large-file processing under the actual Vercel plan.
 - Verify backend Python bundle remains below 500 MB and OCR dependencies build successfully.
 - Run frontend production build and Python regression suite; resolve CI and deployment errors.
 - Compare every workflow against golden source files and test existing MongoDB records in a staging database.
