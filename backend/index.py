@@ -507,7 +507,9 @@ async def require_workspace_auth(request: Request, call_next):
     return await call_next(request)
 
 from starlette.middleware.sessions import SessionMiddleware
-_session_secret = os.getenv("SESSION_SECRET") or os.getenv("APP_PIN") or "local-development-only-change-me"
+if os.getenv("VERCEL") and not os.getenv("SESSION_SECRET"):
+    raise RuntimeError("SESSION_SECRET must be configured for the Vercel backend project.")
+_session_secret = os.getenv("SESSION_SECRET") or "local-development-only-change-me"
 app.add_middleware(SessionMiddleware, secret_key=_session_secret, same_site="lax", https_only=bool(os.getenv("VERCEL")))
 
 def _mongo_json(value: Any) -> Any:
