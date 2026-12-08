@@ -92,6 +92,7 @@ export default function NegativeStockWorkspace({initialSession}:{initialSession?
       <div className="notice" style={{marginTop:12}}><ShieldAlert size={14} style={{display:"inline",marginRight:6}}/>This tool only prepares proposed adjustments. It never posts stock movements to iTrade.</div>
     </div>}
     {combos.length>0&&<div className="card"><h3>Manual review required</h3><p>Multipacks, combos and sets are deliberately excluded from automatic adjustment matching.</p><div style={{overflowX:"auto"}}><table><thead><tr><th>Barcode</th><th>Description</th><th>Reason</th></tr></thead><tbody>{combos.map((r,i)=><tr key={i}><td>{r.neg_bc}</td><td>{r.neg_desc}</td><td>{r.why}</td></tr>)}</tbody></table></div></div>}
+    {candidates.length>0&&<div className="card"><h3>Staff verification round-trip</h3><p>Download the verification workbook, have staff confirm physical shelf quantities, then upload the completed workbook to update each candidate.</p><div className="toolbar"><input type="file" accept=".xlsx" onChange={e=>setVerificationFile(e.target.files?.[0]||null)}/><button className="btn primary" disabled={!verificationFile||busy} onClick={applyVerification}>Import completed verification</button></div></div>}
     {candidates.length>0&&<div className="card">
       <h3>Build adjustment outputs</h3><p>Generates the Excel adjustment workbook, individual and combined iTrade TXT files, and the working reconciliation workbook in one ZIP.</p>
       <div className="grid">
