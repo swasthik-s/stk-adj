@@ -1,6 +1,7 @@
 "use client";
 import { useMemo, useState } from "react";
 import { Download, FileCheck2, Play, ShieldAlert, UploadCloud } from "lucide-react";
+import { uploadPrivateFile } from "@/lib/blob-upload";
 
 type Candidate = Record<string, any>;
 function saveBlob(blob: Blob, name: string) {
@@ -30,8 +31,8 @@ export default function NegativeStockWorkspace() {
     if (!master || !negative) { setMessage("Upload both the master CSV and negative-stock XLSX report."); return; }
     setBusy(true); setMessage("Reading source files and running the conservative matcher…");
     try {
-      const data = new FormData(); data.append("master_file", master); data.append("negative_file", negative); data.append("threshold", threshold);
-      const response = await fetch("/api/negative-stock/analyze", { method: "POST", body: data });
+      const masterBlob = await uploadPrivateFile(master); const negativeBlob = await uploadPrivateFile(negative); setMessage("Files uploaded privately. Running analysis…");
+      const response = await fetch("/api/negative-stock/analyze/blob", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({master_pathname: masterBlob.pathname, negative_pathname: negativeBlob.pathname, threshold: Number(threshold)}) });
       const result = await response.json();
       if (!response.ok) throw new Error(result.detail || "Analysis failed.");
       setCandidates((result.candidates || []).map((row: Candidate) => ({...row, use: row.use !== false})));
