@@ -34,7 +34,7 @@ export default function NegativeStockWorkspace({initialSession}:{initialSession?
     setBusy(true); setMessage("Reading source files and running the conservative matcher…");
     try {
       const masterBlob = await uploadPrivateFile(master); const negativeBlob = await uploadPrivateFile(negative); setMasterPathname(masterBlob.pathname); setNegativePathname(negativeBlob.pathname); setMessage("Files uploaded privately. Running analysis…");
-      const response = await fetch("/api/backend/negative-stock/analyze/blob", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({master_pathname: masterBlob.pathname, negative_pathname: negativeBlob.pathname, threshold: Number(threshold)}) });
+      const response = await fetch("/api/negative-stock/analyze/blob", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({master_pathname: masterBlob.pathname, negative_pathname: negativeBlob.pathname, threshold: Number(threshold)}) });
       const result = await response.json();
       if (!response.ok) throw new Error(result.detail || "Analysis failed.");
       setCandidates((result.candidates || []).map((row: Candidate) => ({...row, use: row.use !== false})));
@@ -46,7 +46,7 @@ export default function NegativeStockWorkspace({initialSession}:{initialSession?
   function toggle(index: number) { setCandidates(rows => rows.map((row,i) => i===index ? {...row,use:row.use===false} : row)); }
   async function downloadVerification() {
     try {
-      const response = await fetch("/api/backend/negative-stock/verification", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({candidates:selected})});
+      const response = await fetch("/api/negative-stock/verification", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({candidates:selected})});
       if (!response.ok) { const d=await response.json(); throw new Error(d.detail || "Could not generate verification sheet."); }
       saveBlob(await response.blob(),"STK-ADJ-Verification.xlsx");
     } catch(e) { setMessage(e instanceof Error ? e.message : "Verification export failed."); }
@@ -55,7 +55,7 @@ export default function NegativeStockWorkspace({initialSession}:{initialSession?
     if (!masterPathname || !negativePathname) { setMessage("Run stock analysis first; manual pairs require the uploaded masterlist and negative report."); return; }
     setBusy(true);
     try {
-      const response = await fetch("/api/backend/negative-stock/manual-pair", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({master_pathname:masterPathname,negative_pathname:negativePathname,source_barcode:manualSource,target_barcode:manualTarget,outer_qty:Number(manualQty),conversion:Number(manualConv)})});
+      const response = await fetch("/api/negative-stock/manual-pair", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({master_pathname:masterPathname,negative_pathname:negativePathname,source_barcode:manualSource,target_barcode:manualTarget,outer_qty:Number(manualQty),conversion:Number(manualConv)})});
       const data = await response.json(); if(!response.ok) throw new Error(data.detail || "Manual pair could not be added.");
       setCandidates(old=>[...old,{...data.candidate,use:true}]); setManualSource(""); setManualTarget("");
       setMessage("Manual pair added to the candidate list. Verify the source and target physically before generating sheets.");
@@ -67,7 +67,7 @@ export default function NegativeStockWorkspace({initialSession}:{initialSession?
     setBusy(true);
     try {
       const form = new FormData(); form.append("file", verificationFile); form.append("candidates_json", JSON.stringify(candidates));
-      const response = await fetch("/api/backend/negative-stock/verification/apply", {method:"POST",body:form});
+      const response = await fetch("/api/negative-stock/verification/apply", {method:"POST",body:form});
       const data = await response.json(); if (!response.ok) throw new Error(data.detail || "Verification import failed.");
       setCandidates(data.candidates || []);
       setMessage("Verification imported: "+data.verified_count+" confirmed, "+data.rejected_count+" rejected or unconfirmed.");
@@ -78,7 +78,7 @@ export default function NegativeStockWorkspace({initialSession}:{initialSession?
     if (!selected.length) { setMessage("Select at least one candidate."); return; }
     setBusy(true); setMessage("Building adjustment workbook, working reconciliation and iTrade TXT files…");
     try {
-      const response=await fetch("/api/backend/negative-stock/build",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({candidates:selected,date,prepared,checked,verified,prefix,remarks,pairs_per_sheet:Number(perSheet),live:true})});
+      const response=await fetch("/api/negative-stock/build",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({candidates:selected,date,prepared,checked,verified,prefix,remarks,pairs_per_sheet:Number(perSheet),live:true})});
       if(!response.ok){const d=await response.json();throw new Error(d.detail||"Build failed.");}
       const net=response.headers.get("X-STK-ADJ-Net")||"0";
       const batch=response.headers.get("X-STK-ADJ-Saved-Batch");
