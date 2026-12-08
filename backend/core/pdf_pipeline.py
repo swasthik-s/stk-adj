@@ -367,7 +367,7 @@ def process_pdf(raw: bytes, source_name: str = "document", only_data: bool = Tru
     if skipped:
         files[f"{stem}_skipped_blocks.csv"] = pd.DataFrame(skipped).to_csv(index=False).encode("utf-8-sig")
     text = re.sub(r"\n{3,}", "\n\n", "\n\n".join(page["text"] for page in pages))
-    files[f"{stem}.txt"] = text.encode("utf-8")
+    files[f"{stem}_extracted_text.txt"] = text.encode("utf-8")
     text_rows = [{"page": page["n"], "line": index+1, "text": line}
                  for page in pages for index,line in enumerate(page["text"].splitlines()) if line.strip()]
     files[f"{stem}_text_lines.xlsx"] = to_excel({"LINES": pd.DataFrame(text_rows)})
