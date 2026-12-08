@@ -611,13 +611,6 @@ async def analyze_image_blob(payload: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(422, f"Image OCR failed: {type(exc).__name__}: {exc}") from exc
 
 
-@app.post("/api/audit/master/blob")
-async def audit_master_blob(payload: dict[str, Any]) -> dict[str, Any]:
-    raw, filename = await read_private_blob(payload, {".csv"})
-    upload = UploadFile(filename=filename, file=io.BytesIO(raw))
-    return await audit_master(upload)
-
-
 @app.post("/api/negative-stock/analyze/blob")
 async def analyze_negative_stock_blob(payload: dict[str, Any]) -> dict[str, Any]:
     master_raw, master_name = await read_private_blob({"pathname": payload.get("master_pathname")}, {".csv"})
