@@ -6,23 +6,11 @@ A feature-preserving migration from Streamlit to a modern Next.js frontend and a
 
 This repository is deployed as one Vercel project using Vercel Services: a Next.js frontend service and a FastAPI backend service.
 
-### Project A — frontend
-- Vercel Root Directory: repository root (/)
-- Framework: Next.js
-- App: Next.js App Router, TypeScript, Tailwind CSS
-- Required environment variables:
-  - PYTHON_API_URL: URL of the deployed backend project, without a trailing slash
-  - BLOB_READ_WRITE_TOKEN: Vercel Blob private store token
+### Services in the project
 
-### Project B — backend
-- Vercel Root Directory: backend/
-- Framework: FastAPI
-- Entrypoint: backend/index.py
-- Python: 3.12
-- Required environment variables:
-  - MONGODB_URI: existing MongoDB Atlas connection string
-  - MONGODB_DATABASE: existing database name; defaults to stockadj
-  - BLOB_READ_WRITE_TOKEN: same private Blob store token as the frontend
+- **Frontend service:** repository root `/`, Next.js App Router, TypeScript and Tailwind CSS.
+- **Backend service:** `backend/`, FastAPI, Python 3.12, entrypoint `backend/index.py`.
+- **Project environment variables:** `MONGODB_URI`, `MONGODB_DATABASE`. Connect a private Vercel Blob store to this same project so Blob credentials are available to both services.
 
 ## Deployment order
 
@@ -30,7 +18,7 @@ This repository is deployed as one Vercel project using Vercel Services: a Next.
 2. Import the repository into Vercel as one project with Framework Preset **Services**. Keep the root directory at `/`.
 3. Add `MONGODB_URI` and `MONGODB_DATABASE` to the project environment. Connect the private Blob store to the same project; Vercel should provide its Blob credentials to the services.
 4. Deploy the `vercel-port` branch. The workspace is public and does not require a PIN or session. Test health, file upload, processing, archive and downloads.
-5. Use a separate MongoDB database and backend project for Preview deployments so test data cannot modify production records.
+5. Use a separate MongoDB database for Preview deployments so test data cannot modify production records.
 
 Vercel Services routing is declared in the root `vercel.json`: `/api/(.*)` goes to FastAPI, `/blob/(.*)` goes to Next.js, and all remaining paths go to Next.js. The browser calls the API at `/api/*` and obtains upload grants from `/blob/upload`. Authentication has been removed from the frontend, backend API and upload authorization route.
 
@@ -56,7 +44,7 @@ For deployment-equivalent testing, use Vercel CLI with the corresponding linked 
 
 ## Private file uploads
 
-Uploads use Vercel Blob private storage. The Next.js route at `/blob/upload` issues a short-lived, path-scoped private PUT URL using Vercel Blob Signed URLs. The browser uploads directly to the private store, then sends only the pathname to FastAPI. The signed URL is limited to one PUT, one content type, one pathname, a 15-minute expiry and a 50 MB maximum; temporary source blobs expire after one day. This avoids the standard Vercel Function request-body limit without exposing a store token to the browser. Connect the same private Blob store to both Vercel projects.
+Uploads use Vercel Blob private storage. The Next.js route at `/blob/upload` issues a short-lived, path-scoped private PUT URL using Vercel Blob Signed URLs. The browser uploads directly to the private store, then sends only the pathname to FastAPI. The signed URL is limited to one PUT, one content type, one pathname, a 15-minute expiry and a 50 MB maximum; temporary source blobs expire after one day. This avoids the standard Vercel Function request-body limit without exposing a store token to the browser. Connect the private Blob store to the single STK-ADJ Vercel project.
 
 ## Important runtime limits
 
