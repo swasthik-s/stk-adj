@@ -60,9 +60,6 @@ async def read_private_blob(payload: dict[str, Any], allowed: set[str], max_byte
     try:
         from vercel.blob import AsyncBlobClient
         client = AsyncBlobClient()
-        metadata = await client.head(pathname)
-        if metadata.size is not None and metadata.size > max_bytes:
-            raise HTTPException(413, "File exceeds the processing size limit.")
         result = await client.get(pathname, access="private")
         if result is None or result.status_code != 200 or result.stream is None:
             raise HTTPException(404, "Private upload not found.")
