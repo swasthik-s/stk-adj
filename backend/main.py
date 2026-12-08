@@ -183,8 +183,9 @@ async def image_to_excel(file: UploadFile = File(...), mode: str = Form("Only Ta
 
 
 def _audit_result(raw: bytes, mapping: dict[str, Any] | None = None) -> dict[str, Any]:
+    source_columns = list(master_audit.parse_csv(raw).columns)
     frame, detected, summary = master_audit.audit(raw, mapping)
-    return {"mapping": detected, "summary": summary, "rows": json.loads(frame.to_json(orient="records"))}
+    return {"mapping": detected, "source_columns": source_columns, "summary": summary, "rows": json.loads(frame.to_json(orient="records"))}
 
 
 @app.post("/api/audit/master")
