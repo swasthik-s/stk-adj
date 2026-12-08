@@ -703,3 +703,16 @@ async def scan_layout_blob(payload: dict[str, Any]) -> dict[str, Any]:
     except Exception as exc:
         raise HTTPException(422, f"Template scan failed: {type(exc).__name__}: {exc}") from exc
 
+
+
+@app.post("/api/layouts/fill/blob")
+async def fill_layout_blob(payload: dict[str, Any]) -> Response:
+    template, _filename = await read_private_blob({"pathname": payload.get("pathname")}, {".xlsx", ".xlsm"}, 25 * 1024 * 1024)
+    try:
+        output = xlsx_template.fill(template, payload["layout"], payload.get("header", {}),
+                                    payload.get("rows", []), gp_values=payload.get("gp_values"),
+                                    blanks=payload.get("blanks"), page_fit=bool(payload.get("page_fit", True)))
+        return workbook_response(output, payload.get("filename", "completed-template.xlsx"))
+    except Exception as exc:
+        raise HTTPException(422, f"Template fill failed: {type(exc).__name__}: {exc}") from exc
+
