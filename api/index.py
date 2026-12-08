@@ -517,3 +517,61 @@ async def require_workspace_auth(request: Request, call_next):
 from starlette.middleware.sessions import SessionMiddleware
 _session_secret = os.getenv("SESSION_SECRET") or os.getenv("APP_PIN") or "local-development-only-change-me"
 app.add_middleware(SessionMiddleware, secret_key=_session_secret, same_site="lax", https_only=bool(os.getenv("VERCEL")))
+
+def _mongo_json(value: Any) -> Any:
+    from datetime import datetime
+    from bson import ObjectId
+    if isinstance(value, ObjectId): return str(value)
+    if isinstance(value, datetime): return value.isoformat()
+    if isinstance(value, dict): return {k: _mongo_json(v) for k, v in value.items() if k != '_id'}
+    if isinstance(value, list): return [_mongo_json(v) for v in value]
+    if isinstance(value, bytes): return None
+    return value
+
+@app.get('/api/archive/sessions')
+def archive_sessions() -> dict[str, Any]:
+    store = get_store()
+    if store is None: raise HTTPException(503, 'MongoDB is not configured or unavailable.')
+    return {'items': [_mongo_json(item) for item in store.list_sessions()]}
+
+@app.get('/api/archive/sessions/{session_id}')
+def archive_session(session_id: str) -> dict[str, Any]:
+    store = get_store()
+    if store is None: raise HTTPException(503, 'MongoDB is not configured or unavailable.')
+    item = store.get_session(session_id)
+    if item is None: raise HTTPException(404, 'Session not found.')
+    return _mongo_json(item)
+
+@app.delete('/api/archive/sessions/{session_id}')
+def delete_archive_session(session_id: str) -> dict[str, bool]:
+    store = get_store()
+    if store is None: raise HTTPException(503, 'MongoDB is not configured or unavailable.')
+    if not store.delete_session(session_id): raise HTTPException(404, 'Session could not be deleted.')
+    return {'deleted': True}
+
+@app.get('/api/archive/snapshots')
+def archive_snapshots() -> dict[str, Any]:
+    store = get_store()
+    if store is None: raise HTTPException(503, 'MongoDB is not configured or unavailable.')
+    return {'items': [_mongo_json(item) for item in store.list_snapshots()]}
+
+@app.get('/api/archive/runs')
+def archive_runs() -> dict[str, Any]:
+    store = get_store()
+    if store is None: raise HTTPException(503, 'MongoDB is not configured or unavailable.')
+    return {'items': [_mongo_json(item) for item in store.list_runs()]}
+
+@app.get('/api/archive/batches')
+def archive_batches() -> dict[str, Any]:
+    store = get_store()
+    if store is None: raise HTTPException(503, 'MongoDB is not configured or unavailable.')
+    return {'items': [_mongo_json(item) for item in store.list_batches()]}
+
+@app.get('/api/archive/batches/{batch_id}/files/{filename}')
+def download_archive_file(batch_id: str, filename: str) -> Response:
+    store = get_store()
+    if store is None: raise HTTPException(503, 'MongoDB is not configured or unavailable.')
+    data = store.get_file(batch_id, filename)
+    if data is None: raise HTTPException(404, 'Archived file not found.')
+    safe_name = Path(filename).name
+    return Response(data, media_type='application/octet-stream', headers={'Content-Disposition': f'attachment; filename="{safe_name}"'})
