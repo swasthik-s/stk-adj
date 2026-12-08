@@ -9,7 +9,6 @@ from typing import Any
 
 import pandas as pd
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,12 +20,6 @@ from core import item_templates, matching_engine, negative_stock, xlsx_template
 from core.mongo_store import MongoStore
 
 app = FastAPI(title="STK-ADJ API", version="2.0.0")
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["GET", "POST", "PUT", "DELETE"],
-    allow_headers=["*"],
-)
 MAX_UPLOAD_BYTES = 4 * 1024 * 1024
 
 
@@ -523,7 +516,10 @@ def _mongo_json(value: Any) -> Any:
     from bson import ObjectId
     if isinstance(value, ObjectId): return str(value)
     if isinstance(value, datetime): return value.isoformat()
-    if isinstance(value, dict): return {k: _mongo_json(v) for k, v in value.items() if k != '_id'}
+    if isinstance(value, dict):
+        result = {k: _mongo_json(v) for k, v in value.items() if k != "_id"}
+        if "_id" in value: result["id"] = str(value["_id"])
+        return result
     if isinstance(value, list): return [_mongo_json(v) for v in value]
     if isinstance(value, bytes): return None
     return value
@@ -575,3 +571,15 @@ def download_archive_file(batch_id: str, filename: str) -> Response:
     if data is None: raise HTTPException(404, 'Archived file not found.')
     safe_name = Path(filename).name
     return Response(data, media_type='application/octet-stream', headers={'Content-Disposition': f'attachment; filename="{safe_name}"'})
+
+@app.put("/api/settings/pin")
+def update_access_pin(payload: dict[str, str]) -> dict[str, bool]:
+    new_pin = str(payload.get("new_pin", "")).strip()
+    if len(new_pin) < 4 or len(new_pin) > 32:
+        raise HTTPException(422, "PIN must contain between 4 and 32 characters.")
+    store = get_store()
+    if store is None:
+        raise HTTPException(503, "Configure MongoDB to persist a new application PIN.")
+    if not store.save_settings({"pin": new_pin}):
+        raise HTTPException(500, "PIN could not be saved.")
+    return {"saved": True}
