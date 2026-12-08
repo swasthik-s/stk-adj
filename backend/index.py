@@ -23,17 +23,6 @@ from core.mongo_store import MongoStore
 app = FastAPI(title="STK-ADJ API", version="2.0.0")
 
 
-@app.middleware("http")
-async def strip_vercel_backend_prefix(request: Request, call_next):
-    # Vercel routes /api/backend/* to this FastAPI service. Strip only the
-    # service discriminator so existing API routes remain /api/* internally.
-    path = request.scope.get("path", "")
-    prefix = "/api/backend"
-    if path == prefix or path.startswith(prefix + "/"):
-        rewritten = path[len("/backend"):]
-        request.scope["path"] = rewritten
-        request.scope["raw_path"] = rewritten.encode("utf-8")
-    return await call_next(request)
 MAX_UPLOAD_BYTES = 4 * 1024 * 1024
 
 
