@@ -44,7 +44,7 @@ export async function POST(request: Request) {
       allowedContentTypes: [contentType],
       maximumSizeInBytes: MAX_BYTES,
     });
-    const signed = await presignUrl(token, { pathname, operation: "put", access: "private", validUntil, allowedContentTypes: [contentType], maximumSizeInBytes: MAX_BYTES, ttlDays: 1 });
+    const signed = await presignUrl(token, { pathname, operation: "put", access: "private", validUntil, allowedContentTypes: [contentType], maximumSizeInBytes: MAX_BYTES, addRandomSuffix: false, ttlDays: 1 });
     return NextResponse.json({ pathname, presignedUrl: signed.presignedUrl, validUntil });
   } catch (error) {
     return NextResponse.json(
