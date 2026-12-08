@@ -2,8 +2,8 @@
 import { useEffect, useState } from "react";
 import { Save, RefreshCw } from "lucide-react";
 export default function SettingsWorkspace(){
- const[data,setData]=useState<Record<string,any>>({});const[json,setJson]=useState("{}");const[message,setMessage]=useState("");const[busy,setBusy]=useState(false);const[storage,setStorage]=useState<any[]>([]);const[storageBytes,setStorageBytes]=useState<number|null>(null);
- async function load(){setBusy(true);try{const r=await fetch("/api/settings");const d=await r.json();if(!r.ok)throw new Error(d.detail||"Settings unavailable.");setData(d);setJson(JSON.stringify(d,null,2));setMessage("Settings loaded from MongoDB.");}catch(e){setMessage(e instanceof Error?e.message:"Could not load settings.");}finally{setBusy(false);}}
+ const[json,setJson]=useState("{}");const[message,setMessage]=useState("");const[busy,setBusy]=useState(false);const[storage,setStorage]=useState<any[]>([]);const[storageBytes,setStorageBytes]=useState<number|null>(null);
+ async function load(){setBusy(true);try{const r=await fetch("/api/settings");const d=await r.json();if(!r.ok)throw new Error(d.detail||"Settings unavailable.");setJson(JSON.stringify(d,null,2));setMessage("Settings loaded from MongoDB.");}catch(e){setMessage(e instanceof Error?e.message:"Could not load settings.");}finally{setBusy(false);}}
  async function loadStorage(){try{const r=await fetch("/api/settings/storage");const d=await r.json();if(r.ok){setStorage(d.collections||[]);setStorageBytes(d.bytes??null);}}catch{}}
  async function prune(){if(!confirm("Delete records older than the configured retention periods? This cannot be undone."))return;setBusy(true);try{const r=await fetch("/api/settings/prune",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({confirm:true})});const d=await r.json();if(!r.ok)throw new Error(d.detail||"Prune failed.");setMessage("Retention cleanup complete: "+JSON.stringify(d.deleted));await loadStorage();}catch(e){setMessage(e instanceof Error?e.message:"Prune failed.");}finally{setBusy(false);}}
  useEffect(()=>{load();loadStorage()},[]);
