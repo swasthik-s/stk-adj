@@ -12,7 +12,7 @@ function saveBlob(blob: Blob, name: string) {
 }
 export default function NegativeStockWorkspace({initialSession}:{initialSession?:Candidate|null}) {
   const [master, setMaster] = useState<File | null>(null);
-  const [negative, setNegative] = useState<File | null>(null); const [verificationFile,setVerificationFile]=useState<File|null>(null);
+  const [negative, setNegative] = useState<File | null>(null); const [verificationFile,setVerificationFile]=useState<File|null>(null); const [masterPathname,setMasterPathname]=useState(""); const [negativePathname,setNegativePathname]=useState(""); const [manualSource,setManualSource]=useState(""); const [manualTarget,setManualTarget]=useState(""); const [manualQty,setManualQty]=useState("1"); const [manualConv,setManualConv]=useState("1");
   const [threshold, setThreshold] = useState("0.80");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -32,7 +32,7 @@ export default function NegativeStockWorkspace({initialSession}:{initialSession?
     if (!master || !negative) { setMessage("Upload both the master CSV and negative-stock XLSX report."); return; }
     setBusy(true); setMessage("Reading source files and running the conservative matcher…");
     try {
-      const masterBlob = await uploadPrivateFile(master); const negativeBlob = await uploadPrivateFile(negative); setMessage("Files uploaded privately. Running analysis…");
+      const masterBlob = await uploadPrivateFile(master); const negativeBlob = await uploadPrivateFile(negative); setMasterPathname(masterBlob.pathname); setNegativePathname(negativeBlob.pathname); setMessage("Files uploaded privately. Running analysis…");
       const response = await fetch("/api/backend/negative-stock/analyze/blob", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({master_pathname: masterBlob.pathname, negative_pathname: negativeBlob.pathname, threshold: Number(threshold)}) });
       const result = await response.json();
       if (!response.ok) throw new Error(result.detail || "Analysis failed.");
@@ -49,6 +49,17 @@ export default function NegativeStockWorkspace({initialSession}:{initialSession?
       if (!response.ok) { const d=await response.json(); throw new Error(d.detail || "Could not generate verification sheet."); }
       saveBlob(await response.blob(),"STK-ADJ-Verification.xlsx");
     } catch(e) { setMessage(e instanceof Error ? e.message : "Verification export failed."); }
+  }
+  async function addManualPair() {
+    if (!masterPathname || !negativePathname) { setMessage("Run stock analysis first; manual pairs require the uploaded masterlist and negative report."); return; }
+    setBusy(true);
+    try {
+      const response = await fetch("/api/backend/negative-stock/manual-pair", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({master_pathname:masterPathname,negative_pathname:negativePathname,source_barcode:manualSource,target_barcode:manualTarget,outer_qty:Number(manualQty),conversion:Number(manualConv)})});
+      const data = await response.json(); if(!response.ok) throw new Error(data.detail || "Manual pair could not be added.");
+      setCandidates(old=>[...old,{...data.candidate,use:true}]); setManualSource(""); setManualTarget("");
+      setMessage("Manual pair added to the candidate list. Verify the source and target physically before generating sheets.");
+    } catch(e) { setMessage(e instanceof Error?e.message:"Manual pair failed."); }
+    finally { setBusy(false); }
   }
   async function applyVerification() {
     if (!verificationFile || !candidates.length) { setMessage("Choose the completed staff verification workbook first."); return; }
@@ -91,6 +102,7 @@ export default function NegativeStockWorkspace({initialSession}:{initialSession?
       <div style={{overflowX:"auto"}}><table><thead><tr><th>Use</th><th>Negative item</th><th>Negative barcode</th><th>Outer item</th><th>Outer barcode</th><th>Conv.</th><th>Break qty</th><th>Cost drift</th><th>Verified</th><th>Actual shelf qty</th><th>Staff remarks</th><th>Warnings</th></tr></thead><tbody>{candidates.map((row,i)=><tr key={String(row.neg_bc)+"-"+String(row.par_bc)+"-"+i}><td><input type="checkbox" checked={row.use!==false} onChange={()=>toggle(i)}/></td><td>{row.neg_desc}</td><td>{row.neg_bc}</td><td>{row.par_desc}</td><td>{row.par_bc}</td><td>{row.conv}</td><td>{row.outers_needed}</td><td>{row.cost_drift_pct==null?"—":Number(row.cost_drift_pct).toFixed(1)+"%"}</td><td>{row.verified?"YES":"—"}</td><td>{row.actual_shelf_qty??"—"}</td><td>{row.staff_remarks??"—"}</td><td>{row.problems||"—"}</td></tr>)}</tbody></table></div>
       <div className="notice" style={{marginTop:12}}><ShieldAlert size={14} style={{display:"inline",marginRight:6}}/>This tool only prepares proposed adjustments. It never posts stock movements to iTrade.</div>
     </div>}
+    {candidates.length>0&&<div className="card"><h3>Manual barcode pair</h3><p>For repacking or pairs the matcher cannot find. Both barcodes must exist in the uploaded masterlist.</p><div className="grid"><div style={{gridColumn:"span 3"}}><label className="status">Outer / source barcode</label><input className="btn" style={{width:"100%"}} value={manualSource} onChange={e=>setManualSource(e.target.value)}/></div><div style={{gridColumn:"span 3"}}><label className="status">Single / target barcode</label><input className="btn" style={{width:"100%"}} value={manualTarget} onChange={e=>setManualTarget(e.target.value)}/></div><div style={{gridColumn:"span 2"}}><label className="status">Outer qty</label><input className="btn" style={{width:"100%"}} type="number" min="0.001" step="0.001" value={manualQty} onChange={e=>setManualQty(e.target.value)}/></div><div style={{gridColumn:"span 2"}}><label className="status">Conversion</label><input className="btn" style={{width:"100%"}} type="number" min="0.001" step="0.001" value={manualConv} onChange={e=>setManualConv(e.target.value)}/></div><div style={{gridColumn:"span 2",alignSelf:"end"}}><button className="btn primary" disabled={busy||!manualSource||!manualTarget} onClick={addManualPair}>Add pair</button></div></div></div>}
     {combos.length>0&&<div className="card"><h3>Manual review required</h3><p>Multipacks, combos and sets are deliberately excluded from automatic adjustment matching.</p><div style={{overflowX:"auto"}}><table><thead><tr><th>Barcode</th><th>Description</th><th>Reason</th></tr></thead><tbody>{combos.map((r,i)=><tr key={i}><td>{r.neg_bc}</td><td>{r.neg_desc}</td><td>{r.why}</td></tr>)}</tbody></table></div></div>}
     {candidates.length>0&&<div className="card"><h3>Staff verification round-trip</h3><p>Download the verification workbook, have staff confirm physical shelf quantities, then upload the completed workbook to update each candidate.</p><div className="toolbar"><input type="file" accept=".xlsx" onChange={e=>setVerificationFile(e.target.files?.[0]||null)}/><button className="btn primary" disabled={!verificationFile||busy} onClick={applyVerification}>Import completed verification</button></div></div>}
     {candidates.length>0&&<div className="card">
