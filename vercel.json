@@ -13,6 +13,12 @@
   },
   "rewrites": [
     {
+      "source": "/blob/(.*)",
+      "destination": {
+        "service": "frontend"
+      }
+    },
+    {
       "source": "/api/(.*)",
       "destination": {
         "service": "backend"
