@@ -22,7 +22,7 @@ from openpyxl.utils import get_column_letter
 # unless a font supplying it is loaded. Options:
 #   "AED"      always safe, works everywhere including Excel
 #   "\u20C3"   the new sign — needs DIRHAM_FONT_CSS below, and even then
-#              Streamlit's data grid may not pick the font up
+#              some viewers may not pick the font up
 #   "\u062F.\u0625"  the Arabic د.إ, renders on any Arabic-capable font
 AED = "AED"
 
@@ -72,10 +72,8 @@ XLSX_MIME = ("application/vnd.openxmlformats-officedocument"
 
 
 # ==================== icons ====================
-# Lucide icons, inlined. Only usable where Streamlit renders raw HTML (the
-# tiles and stat cards). Navigation, tabs and buttons only accept emoji or
-# Material icons, so those use :material/…: — the rounded style is a close
-# visual match to Lucide.
+# Lucide icons, inlined as SVG paths for the generated HTML/PDF snippets
+# (workbook cover sheets and status blocks).
 LUCIDE = {
     "folder-open": "<path d=\"m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2\" />",
     "pen-line": "<path d=\"M13 21h8\" /> <path d=\"M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z\" />",

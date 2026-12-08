@@ -1,6 +1,6 @@
 """Regression tests for the standalone negative-stock matcher."""
 import pandas as pd
-from matching_engine import find_breaks, find_swaps, _features
+from backend.core.matching_engine import find_breaks, find_swaps, _features
 
 def master(rows):
     defaults = {
@@ -21,7 +21,12 @@ def test_explicit_pack_match_and_conversion():
     ])
     out, combos=find_breaks(m,pd.DataFrame([neg("200","TEST COLA 330ML")]),0.35)
     assert combos.empty and len(out)==1
-    assert out.iloc[0]["par_bc"]=="100" and out.iloc[0]["conv"]==6 and out.iloc[0]["outers_needed"]==1
+    # 6 singles need one outer, and the engine adds up to three spare outers
+    # (stock of 10 allows all three) so staff can restock while they break.
+    assert out.iloc[0]["par_bc"]=="100" and out.iloc[0]["conv"]==6
+    assert out.iloc[0]["required_outers"]==1
+    assert out.iloc[0]["extra_outers"]==3
+    assert out.iloc[0]["outers_needed"]==4
 
 def test_break_count_uses_up_to_three_extra_outers_when_available():
     m=master([

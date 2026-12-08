@@ -1,18 +1,17 @@
 """
 mongo_store.py — keep every run, and every generated sheet, in MongoDB Atlas.
 
-Secrets (.streamlit/secrets.toml or the Secrets box on Streamlit Cloud):
+Secrets (Vercel project environment variables, see the repository README):
 
-    [mongo]
-    uri = "mongodb+srv://user:password@cluster0.xxxxx.mongodb.net/?retryWrites=true&w=majority"
-    db  = "stockadj"
+    MONGODB_URI       mongodb+srv://user:password@cluster0.xxxxx.mongodb.net/?retryWrites=true&w=majority
+    MONGODB_DATABASE  stockadj
 
 Atlas free tier (M0) gives 512 MB. A generated sheet is about 7 KB and an
 import file under 1 KB, so storage is not the constraint — thousands of
 batches fit. Documents are capped at 16 MB by MongoDB, which a zip of ~40
 sheets stays well under, but save_batch checks anyway.
 
-Streamlit Cloud has no fixed outbound IP, so Atlas Network Access must allow
+Vercel functions have no fixed outbound IP, so Atlas Network Access must allow
 0.0.0.0/0. The password is then the only barrier — make it long, and give the
 database user access to this one database only.
 

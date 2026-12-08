@@ -1,0 +1,6 @@
+-r requirements.txt
+
+# Local development and tests (not needed by the Vercel function)
+uvicorn[standard]>=0.32
+pytest>=8
+httpx>=0.27

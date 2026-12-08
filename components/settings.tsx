@@ -1,13 +1,237 @@
 "use client";
-import { useEffect, useState } from "react";
-import { Save, RefreshCw } from "lucide-react";
-export default function SettingsWorkspace(){
- const[json,setJson]=useState("{}");const[message,setMessage]=useState("");const[busy,setBusy]=useState(false);const[storage,setStorage]=useState<any[]>([]);const[storageBytes,setStorageBytes]=useState<number|null>(null);
- async function load(){setBusy(true);try{const r=await fetch("/api/settings");const d=await r.json();if(!r.ok)throw new Error(d.detail||"Settings unavailable.");setJson(JSON.stringify(d,null,2));setMessage("Settings loaded from MongoDB.");}catch(e){setMessage(e instanceof Error?e.message:"Could not load settings.");}finally{setBusy(false);}}
- async function loadStorage(){try{const r=await fetch("/api/settings/storage");const d=await r.json();if(r.ok){setStorage(d.collections||[]);setStorageBytes(d.bytes??null);}}catch{}}
- async function prune(){if(!confirm("Delete records older than the configured retention periods? This cannot be undone."))return;setBusy(true);try{const r=await fetch("/api/settings/prune",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({confirm:true})});const d=await r.json();if(!r.ok)throw new Error(d.detail||"Prune failed.");setMessage("Retention cleanup complete: "+JSON.stringify(d.deleted));await loadStorage();}catch(e){setMessage(e instanceof Error?e.message:"Prune failed.");}finally{setBusy(false);}}
- useEffect(()=>{load();loadStorage()},[]);
- async function save(){setBusy(true);try{const parsed=JSON.parse(json);const r=await fetch("/api/settings",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(parsed)});const d=await r.json();if(!r.ok)throw new Error(d.detail||"Save failed.");setMessage("Settings saved.");}catch(e){setMessage(e instanceof Error?e.message:"Invalid settings JSON.");}finally{setBusy(false);}}
 
- return <div style={{display:"grid",gap:14}}><div className="card"><div className="toolbar" style={{justifyContent:"space-between"}}><div><h3>Application settings</h3><p>These values are loaded from the existing app_settings document in MongoDB.</p></div><button className="btn" onClick={load} disabled={busy}><RefreshCw size={13} style={{display:"inline",marginRight:5}}/>Reload</button></div><textarea value={json} onChange={e=>setJson(e.target.value)} rows={20} spellCheck={false} style={{width:"100%",marginTop:12,background:"#090f19",color:"#dce6f4",border:"1px solid #334155",borderRadius:10,padding:12,fontFamily:"monospace",fontSize:12}}/><button className="btn primary" style={{marginTop:12}} onClick={save} disabled={busy}><Save size={13} style={{display:"inline",marginRight:5}}/>Save settings</button></div><div className="card"><div className="toolbar" style={{justifyContent:"space-between"}}><div><h3>MongoDB storage and retention</h3><p>{storageBytes===null?"Storage information unavailable":(storageBytes/1048576).toFixed(2)+" MB stored"}</p></div><div className="toolbar"><button className="btn" onClick={loadStorage}>Refresh</button><button className="btn" onClick={prune} disabled={busy}>Prune expired records</button></div></div>{storage.length>0&&<div style={{overflowX:"auto",marginTop:12}}><table><thead><tr><th>Collection</th><th>Records</th><th>Expired</th><th>Oldest</th><th>Newest</th></tr></thead><tbody>{storage.map(x=><tr key={x.key}><td>{x.label}</td><td>{x.count??"—"}</td><td>{x.expired_count??"—"}</td><td>{x.oldest?new Date(x.oldest).toLocaleDateString():"—"}</td><td>{x.newest?new Date(x.newest).toLocaleDateString():"—"}</td></tr>)}</tbody></table></div>}</div>{message&&<div className="notice info">{message}</div>}</div>;
+import { useCallback, useEffect, useState } from "react";
+import { RefreshCw, Save, Trash2 } from "lucide-react";
+import { toast } from "sonner";
+
+import { BusyButton, EmptyState, JsonEditor, Notice, SectionCard, StatCard, TableSkeleton } from "@/components/ui-kit";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { errorMessage, formatBytes, formatNumber, getJson, sendJson } from "@/lib/api";
+
+type StorageRow = {
+  key: string;
+  label: string;
+  count?: number;
+  expired_count?: number;
+  oldest?: string | null;
+  newest?: string | null;
+};
+
+type Message = { tone: "info" | "success" | "error"; text: string };
+
+export default function SettingsWorkspace() {
+  const [json, setJson] = useState("{}");
+  const [busy, setBusy] = useState(true);
+  const [message, setMessage] = useState<Message | null>(null);
+  const [storage, setStorage] = useState<StorageRow[]>([]);
+  const [storageBytes, setStorageBytes] = useState<number | null>(null);
+  const [confirmPrune, setConfirmPrune] = useState(false);
+
+  const load = useCallback(async () => {
+    setBusy(true);
+    try {
+      const data = await getJson<Record<string, unknown>>("/api/settings");
+      setJson(JSON.stringify(data, null, 2));
+      setMessage({ tone: "success", text: "Settings loaded from MongoDB." });
+    } catch (error) {
+      setMessage({ tone: "error", text: errorMessage(error, "Configuration is unavailable.") });
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
+  const loadStorage = useCallback(async () => {
+    try {
+      const data = await getJson<{ collections: StorageRow[]; bytes: number }>("/api/settings/storage");
+      setStorage(data.collections ?? []);
+      setStorageBytes(data.bytes ?? null);
+    } catch {
+      setStorage([]);
+      setStorageBytes(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const [settings, storage] = await Promise.all([
+          getJson<Record<string, unknown>>("/api/settings"),
+          getJson<{ collections: StorageRow[]; bytes: number }>("/api/settings/storage").catch(() => null),
+        ]);
+        if (cancelled) return;
+        setJson(JSON.stringify(settings, null, 2));
+        if (storage) {
+          setStorage(storage.collections ?? []);
+          setStorageBytes(storage.bytes ?? null);
+        }
+      } catch (error) {
+        if (!cancelled) setMessage({ tone: "error", text: errorMessage(error, "Configuration is unavailable.") });
+      } finally {
+        if (!cancelled) setBusy(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function save() {
+    setBusy(true);
+    try {
+      const parsed = JSON.parse(json);
+      await sendJson("/api/settings", parsed, "PUT");
+      setMessage({ tone: "success", text: "Settings saved." });
+      toast.success("Settings saved.");
+    } catch (error) {
+      setMessage({ tone: "error", text: errorMessage(error, "Invalid settings JSON or save failed.") });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function prune() {
+    setBusy(true);
+    try {
+      const data = await sendJson<{ deleted: Record<string, number> }>("/api/settings/prune", { confirm: true });
+      setConfirmPrune(false);
+      setMessage({ tone: "success", text: `Retention cleanup complete: ${JSON.stringify(data.deleted)}` });
+      await loadStorage();
+    } catch (error) {
+      setMessage({ tone: "error", text: errorMessage(error, "Prune failed.") });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      <SectionCard
+        title="Application settings"
+        description="Values are loaded from the existing app_settings document in MongoDB."
+        actions={
+          <>
+            <Button variant="outline" size="sm" onClick={load} disabled={busy}>
+              <RefreshCw />
+              Reload
+            </Button>
+            <BusyButton size="sm" busy={busy} onClick={save}>
+              <Save />
+              Save settings
+            </BusyButton>
+          </>
+        }
+      >
+        <JsonEditor
+          label="Settings (JSON)"
+          value={json}
+          onChange={setJson}
+          rows={18}
+          hint="Only keys with stored defaults are persisted; the PIN field is never returned."
+        />
+        {message ? <Notice tone={message.tone}>{message.text}</Notice> : null}
+      </SectionCard>
+
+      <SectionCard
+        title="Storage and retention"
+        description="MongoDB collection counts and retention status."
+        actions={
+          <>
+            <Button variant="outline" size="sm" onClick={loadStorage}>
+              <RefreshCw />
+              Refresh
+            </Button>
+            <Button variant="destructive" size="sm" onClick={() => setConfirmPrune(true)} disabled={busy}>
+              <Trash2 />
+              Prune expired
+            </Button>
+          </>
+        }
+      >
+        <div className="grid gap-4 sm:grid-cols-3">
+          <StatCard label="Stored" value={storageBytes === null ? "—" : formatBytes(storageBytes)} />
+          <StatCard label="Collections" value={formatNumber(storage.length)} />
+          <StatCard
+            label="Expired records"
+            value={formatNumber(storage.reduce((total, row) => total + Number(row.expired_count ?? 0), 0))}
+          />
+        </div>
+
+        {busy && storage.length === 0 ? (
+          <TableSkeleton rows={5} columns={5} />
+        ) : storage.length === 0 ? (
+          <EmptyState>Storage information is unavailable. Confirm MongoDB environment variables.</EmptyState>
+        ) : (
+          <ScrollArea className="rounded-lg border border-border">
+            <Table>
+              <TableHeader className="bg-card">
+                <TableRow>
+                  <TableHead className="text-xs">Collection</TableHead>
+                  <TableHead className="text-right text-xs">Records</TableHead>
+                  <TableHead className="text-right text-xs">Expired</TableHead>
+                  <TableHead className="text-xs">Oldest</TableHead>
+                  <TableHead className="text-xs">Newest</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {storage.map((row) => (
+                  <TableRow key={row.key}>
+                    <TableCell className="text-sm">{row.label}</TableCell>
+                    <TableCell className="text-right text-xs tabular-nums">{formatNumber(row.count ?? 0)}</TableCell>
+                    <TableCell className="text-right text-xs tabular-nums">
+                      {formatNumber(row.expired_count ?? 0)}
+                    </TableCell>
+                    <TableCell className="text-xs text-muted-foreground">
+                      {row.oldest ? new Date(row.oldest).toLocaleDateString() : "—"}
+                    </TableCell>
+                    <TableCell className="text-xs text-muted-foreground">
+                      {row.newest ? new Date(row.newest).toLocaleDateString() : "—"}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </ScrollArea>
+        )}
+      </SectionCard>
+
+      <Dialog open={confirmPrune} onOpenChange={setConfirmPrune}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Prune expired records</DialogTitle>
+            <DialogDescription>
+              Records older than the configured retention periods will be permanently deleted. This cannot be
+              undone.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setConfirmPrune(false)}>
+              Cancel
+            </Button>
+            <Button variant="destructive" onClick={prune} disabled={busy}>
+              <Trash2 />
+              Prune records
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
 }

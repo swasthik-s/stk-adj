@@ -5,8 +5,11 @@ out/
 .env.*
 !.env.example
 .venv/
+.venv*/
+venv/
 __pycache__/
 *.py[cod]
 .pytest_cache/
 .vercel/
 .DS_Store
+*.log

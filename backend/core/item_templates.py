@@ -9,7 +9,7 @@ All three are approval paper: they go up with a signature from the person who
 prepared them, the purchaser who owns the vendor, and whoever approves. The
 layout follows the sheets already in use, so nobody has to learn a new form.
 
-No Streamlit in here on purpose — the page imports it, and so does the test.
+No UI framework in here on purpose — the API layer imports it, and so does the test.
 
 GP% is always computed, never typed:
 

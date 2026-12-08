@@ -1,6 +1,6 @@
 # Matching v3: validation and rollout
 
-The conservative matcher is now integrated into main through views/negative_stock.py and matching_engine.py.
+The conservative matcher is integrated through `backend/core/negative_stock.py` and `backend/core/matching_engine.py`, and is exercised from the Negative stock workspace.
 
 ## Local validation against the supplied reports
 
@@ -27,4 +27,4 @@ From the repository root, run pytest -q. GitHub Actions is configured to run the
 
 ## Deployment note
 
-The matching update is on main. Streamlit Community Cloud will use it only if the app's configured deployment branch is main; check the app's deployment settings and logs to confirm the live deployment succeeded.
+The matcher ships with the `backend` service of the Vercel project. Confirm the deployment for the target branch succeeded, then check the Negative stock workspace on that deployment.
