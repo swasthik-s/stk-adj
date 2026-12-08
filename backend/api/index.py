@@ -871,3 +871,30 @@ def delete_saved_layout(kind: str) -> dict[str, bool]:
     if not store.delete_layout(kind): raise HTTPException(404, "Saved layout could not be deleted.")
     return {"deleted": True}
 
+
+
+@app.get("/api/archive/runs/{run_id}")
+def archive_run(run_id: str) -> dict[str, Any]:
+    store = get_store()
+    if store is None: raise HTTPException(503, "MongoDB is not configured or unavailable.")
+    item = store.get_run(run_id)
+    if item is None: raise HTTPException(404, "Matching run not found.")
+    return _mongo_json(item)
+
+
+@app.get("/api/archive/snapshots/{snapshot_id}")
+def archive_snapshot(snapshot_id: str) -> dict[str, Any]:
+    store = get_store()
+    if store is None: raise HTTPException(503, "MongoDB is not configured or unavailable.")
+    item = store.get_snapshot(snapshot_id)
+    if item is None: raise HTTPException(404, "Snapshot not found.")
+    return _mongo_json(item)
+
+
+@app.delete("/api/archive/batches/{batch_id}")
+def delete_archive_batch(batch_id: str) -> dict[str, bool]:
+    store = get_store()
+    if store is None: raise HTTPException(503, "MongoDB is not configured or unavailable.")
+    if not store.delete_batch(batch_id): raise HTTPException(404, "Batch could not be deleted.")
+    return {"deleted": True}
+
