@@ -24,7 +24,7 @@ The repository also contains substantial stock-adjustment, audit, templates, his
 | Image to Excel | `views/image_tools.py` | Image upload, OCR extraction, selectable extraction mode, editable grid, XLSX export, raw OCR export | Not ported |
 | Negative-stock import | `views/negative_stock.py` | Master CSV and negative report XLSX/XLS upload, sheet/header detection, manual column mapping, barcode normalization and duplicate detection | Not ported |
 | Negative-stock overview | `views/negative_stock.py` | KPIs, group/category totals, all chart modes, linked category/item exploration, dead barcode and duplicate barcode diagnostics | Not ported |
-| Matching engine | `matching_engine.py` | Conservative bundle-break and wrong-sale matching, thresholds, class/brand/size/variant gates, cost-drift checks, manual-review and skipped-combo output | Core preserved; UI not ported |
+| Matching engine | `matching_engine.py` | Conservative bundle-break and wrong-sale matching, thresholds, class/brand/size/variant gates, cost-drift checks, manual-review and skipped-combo output | Core preserved; web candidate review and APIs partially ported |
 | Candidate review | `views/negative_stock.py` | Candidate filtering, selection/use toggles, value thresholds, dropped-pair review, batch operations | Not ported |
 | Staff verification | `views/negative_stock.py` | Per-section verification workbook, serial/quantity parsing, re-import signed workbook, candidate state update | Not ported |
 | Adjustment sheet generation | `views/negative_stock.py` | One or many sheets, configurable pairs per sheet, remarks/signatories, XLSX output, preview, serial numbering | Not ported |
@@ -37,8 +37,8 @@ The repository also contains substantial stock-adjustment, audit, templates, his
 | Settings | `views/settings.py`, `mongo_store.py` | Store health/diagnostics, retention, pruning, autosave switches, signatory/default values, matching thresholds, PIN change and sign-out | Not ported |
 | Authentication | `auth.py` | PIN validation, configured DB/secrets PIN priority, attempt limit, authenticated session and sign-out | Not ported |
 | Persistence compatibility | `mongo_store.py` | Preserve existing MongoDB database/collections and records: settings, sessions, snapshots, runs, batches, templates, layouts, binary files and reference counter | Not ported |
-| Excel template engine | `xlsx_template.py` | Keep barcode text formatting, formulas, row insertion, merged cells, styles, print areas and page setup | Core preserved; web integration not ported |
-| Item sheet PDF engine | `item_templates.py` | Keep layouts, GP%/warning rules, signatures and printable output | Core preserved; web integration not ported |
+| Excel template engine | `xlsx_template.py` | Keep barcode text formatting, formulas, row insertion, merged cells, styles, print areas and page setup | Core preserved; web integration partially ported |
+| Item sheet PDF engine | `item_templates.py` | Keep layouts, GP%/warning rules, signatures and printable output | Core preserved; web integration partially ported |
 
 ## Business rules that must not change
 
