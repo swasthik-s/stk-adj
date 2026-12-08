@@ -54,7 +54,7 @@ For deployment-equivalent testing, use Vercel CLI with the corresponding linked 
 
 ## Private file uploads
 
-Uploads use Vercel Blob private storage. The browser requests a short-lived upload token from the authenticated Next.js route, uploads directly to Blob, then sends the private pathname to FastAPI. This avoids the standard Vercel Function request-body limit for source files. The current upload token policy caps a file at 50 MB. Configure BLOB_READ_WRITE_TOKEN in both Vercel projects.
+Uploads use Vercel Blob private storage. The authenticated Next.js route issues a short-lived, path-scoped private PUT URL using Vercel Blob Signed URLs. The browser uploads directly to the private store, then sends only the pathname to FastAPI. The signed URL is limited to one PUT, one content type, one pathname, a 15-minute expiry and a 50 MB maximum; temporary source blobs expire after one day. This avoids the standard Vercel Function request-body limit without exposing a store token to the browser. Connect the same private Blob store to both Vercel projects.
 
 ## Important runtime limits
 
