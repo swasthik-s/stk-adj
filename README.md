@@ -17,7 +17,7 @@ This repository is deployed as two Vercel projects. This avoids route collisions
 ### Project B — backend
 - Vercel Root Directory: backend/
 - Framework: FastAPI
-- Entrypoint: backend/main.py
+- Entrypoint: backend/api/index.py
 - Python: 3.12
 - Required environment variables:
   - MONGODB_URI: existing MongoDB Atlas connection string
