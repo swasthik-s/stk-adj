@@ -1,29 +1,48 @@
 # STK-ADJ Web migration status
 
 ## Implemented in the current branch
-- Next.js App Router shell, responsive workspace navigation and dark UI.
-- FastAPI backend entrypoint at api/index.py.
-- Signed-cookie authentication middleware and PIN verification/session/logout API foundations.
-- Digital PDF table/text extraction to Excel.
-- Image OCR to Excel using RapidOCR.
-- Master CSV audit API with automatic column detection, negative stock, below-cost, missing and duplicate barcode flags.
-- Original matching engine exposed through bundle-break and wrong-sale endpoints.
-- Original negative-stock parser, candidate validator, verification workbook, adjustment workbook and iTrade TXT generation functions extracted from Streamlit UI and retained as Python core logic.
-- Negative-stock analysis, verification export/import and adjustment ZIP endpoints.
-- Original item request PDF generator and Excel template scan/fill engines exposed as API endpoints.
-- MongoDB settings read/write and archive listing/download endpoints.
-- Original matching, item template, Excel template and MongoDB store modules copied without changing their business logic.
+
+### Deployment foundation
+- Next.js 16 App Router frontend with TypeScript, Tailwind CSS and responsive dark workspace.
+- Separate FastAPI Python 3.12 backend project under backend/, intended as a second Vercel project from the same repository.
+- Next.js rewrite proxy under /api/backend/* to the backend /api/* routes.
+- Authenticated private Vercel Blob uploads; files are sent directly to storage rather than through a function request body.
+- Signed-cookie PIN authentication, session status, sign-out, attempt throttling and PIN update API.
+- MongoDB Atlas adapter preserving the existing stockadj collections and document schema.
+
+### Processing engines and APIs
+- Original bundle-break and wrong-sale matching engine copied unchanged and exposed through API endpoints.
+- Original negative-stock parsing, candidate validation, verification workbook, adjustment workbook and iTrade TXT generation functions extracted from the Streamlit UI into a UI-independent Python module.
+- Negative-stock analysis, verification export/import, adjustment ZIP generation and batch persistence APIs.
+- Original PDF invoice, table and text extraction helpers extracted into a Python pipeline, including scanned-page OCR fallback, invoice total reconciliation, withheld OCR import TXT, table cleanup, repeated-header handling and diagnostics.
+- Original image OCR visual-row grouping and frame/XLSX generation functions extracted into a Python pipeline.
+- Editable image extraction API and Excel/CSV/TXT/raw OCR export API.
+- Full master-audit analysis engine with editable source-column mapping, negative stock, below-cost, missing/zero cost, missing/zero selling price, duplicate barcode, healthy/critical/investigate classification, suggested action and Excel report API.
+- Original item request PDF generator exposed through an API endpoint.
+- Original custom Excel layout scan/fill engines exposed through API endpoints.
+- MongoDB settings read/write, archive listing, session delete and batch file download endpoints.
+
+### Frontend workspaces
+- Overview and responsive navigation for all source modules.
+- PIN login screen and sign-out.
+- PDF extraction workspace with processing options and ZIP export.
+- Image OCR workspace with clipboard paste, editable grid and multi-format export.
+- Negative-stock source upload, analysis, candidate selection, verification export and adjustment ZIP workflow.
+- Master audit upload, column remapping, overview, issue tabs, filters and Excel export.
+- Item request PDF form, custom Excel layout scan/fill, archive viewer/download and settings/PIN UI.
 
 ## Remaining before production parity
-- Complete Next.js UI for negative stock, candidate editing, verification round-trip, adjustment generation and download.
-- Original PDF invoice-specific extraction, scanned-PDF OCR fallback, diagnostics and exact PDF UI options.
-- Original image editor modes, paste flow, editable row grid and download parity.
-- Complete master-audit UI, all tabs/filters, CSV/XLSX reports and exact classification parity.
-- Item template creation/activation/description UI, persistent reference numbering and saved template editing.
-- Custom Excel mapping editor, sample validation, saved layouts and LibreOffice-based PDF output in a compatible worker.
-- Full archive UI including session restoration, run details, snapshot details, batch deletion and file download.
-- Settings retention/pruning controls, defaults, signatories and PIN management.
-- Direct-to-object-storage uploads for large files and durable queued processing for long-running jobs.
-- Vercel deployment/build verification, existing MongoDB compatibility test and golden-file parity suite.
+- Validate PDF pipeline output against all original sample invoices, including exact columns, rounding, filenames, OCR engine behaviour and multi-file handling.
+- Add the full negative-stock workflow details still missing from the original UI: candidate filtering/notes, manual pair creation, verified workbook re-import state updates, exact unit handling and session restoration.
+- Complete item template create/activation/description workflows, reference numbering, save/reopen/edit/delete and template history.
+- Complete custom layout field-mapping editor, saved layout CRUD, sample validation, all workbook edge cases and LibreOffice PDF conversion in a compatible worker.
+- Complete archive session restore, snapshot detail/restore, matching run detail, batch deletion and retention pruning.
+- Complete settings retention controls, autosave controls, signatories and exact defaults.
+- Add robust session CSRF/origin checks, secure per-user authorization if multi-user access is introduced, upload expiry/cleanup and production security review.
+- Validate Vercel Blob private read/write configuration and large-file processing under the actual Vercel plan.
+- Verify backend Python bundle remains below 500 MB and OCR dependencies build successfully.
+- Run frontend production build and Python regression suite; resolve CI and deployment errors.
+- Compare every workflow against golden source files and test existing MongoDB records in a staging database.
+- Deploy both Vercel projects and complete end-to-end testing before changing the primary URL.
 
-An API endpoint alone does not complete a feature. Update this register only after its frontend workflow, output parity and persistence behaviour have been tested.
+An API endpoint alone does not complete a feature. Update this register only after the frontend workflow, business-rule parity, output parity and persistence behaviour have been tested.
