@@ -15,14 +15,6 @@ const TYPES: Record<string, string[]> = {
 
 export async function POST(request: Request) {
   try {
-    const cookie = request.headers.get("cookie") || "";
-    const sessionResponse = await fetch(new URL("/api/backend/auth/session", request.url), {
-      headers: { cookie }, cache: "no-store",
-    });
-    if (!sessionResponse.ok || !(await sessionResponse.json()).authenticated) {
-      return NextResponse.json({ error: "Authentication required." }, { status: 401 });
-    }
-
     const body = await request.json() as { filename?: string; contentType?: string; size?: number };
     const filename = (body.filename || "upload.bin").replace(/[^A-Za-z0-9._-]/g, "_").slice(-120);
     const extension = filename.slice(filename.lastIndexOf(".")).toLowerCase();
