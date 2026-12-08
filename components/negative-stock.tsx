@@ -12,7 +12,7 @@ function saveBlob(blob: Blob, name: string) {
 }
 export default function NegativeStockWorkspace({initialSession}:{initialSession?:Candidate|null}) {
   const [master, setMaster] = useState<File | null>(null);
-  const [negative, setNegative] = useState<File | null>(null);
+  const [negative, setNegative] = useState<File | null>(null); const [verificationFile,setVerificationFile]=useState<File|null>(null);
   const [threshold, setThreshold] = useState("0.80");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -50,6 +50,18 @@ export default function NegativeStockWorkspace({initialSession}:{initialSession?
       saveBlob(await response.blob(),"STK-ADJ-Verification.xlsx");
     } catch(e) { setMessage(e instanceof Error ? e.message : "Verification export failed."); }
   }
+  async function applyVerification() {
+    if (!verificationFile || !candidates.length) { setMessage("Choose the completed staff verification workbook first."); return; }
+    setBusy(true);
+    try {
+      const form = new FormData(); form.append("file", verificationFile); form.append("candidates_json", JSON.stringify(candidates));
+      const response = await fetch("/api/backend/negative-stock/verification/apply", {method:"POST",body:form});
+      const data = await response.json(); if (!response.ok) throw new Error(data.detail || "Verification import failed.");
+      setCandidates(data.candidates || []);
+      setMessage("Verification imported: "+data.verified_count+" confirmed, "+data.rejected_count+" rejected or unconfirmed.");
+    } catch(e) { setMessage(e instanceof Error ? e.message : "Verification import failed."); }
+    finally { setBusy(false); }
+  }
   async function build() {
     if (!selected.length) { setMessage("Select at least one candidate."); return; }
     setBusy(true); setMessage("Building adjustment workbook, working reconciliation and iTrade TXT files…");
@@ -76,7 +88,7 @@ export default function NegativeStockWorkspace({initialSession}:{initialSession?
     {message&&<div className="notice info">{message}</div>}
     {candidates.length>0&&<div className="card">
       <div className="toolbar" style={{justifyContent:"space-between",marginBottom:12}}><div><h3>Matching candidates</h3><p>{selected.length} of {candidates.length} selected. Confirm every suggested outer against physical stock.</p></div><div className="toolbar"><button className="btn" onClick={downloadVerification}><FileCheck2 size={13} style={{display:"inline",marginRight:5}}/>Verification sheet</button></div></div>
-      <div style={{overflowX:"auto"}}><table><thead><tr><th>Use</th><th>Negative item</th><th>Negative barcode</th><th>Outer item</th><th>Outer barcode</th><th>Conv.</th><th>Break qty</th><th>Cost drift</th><th>Warnings</th></tr></thead><tbody>{candidates.map((row,i)=><tr key={String(row.neg_bc)+"-"+String(row.par_bc)+"-"+i}><td><input type="checkbox" checked={row.use!==false} onChange={()=>toggle(i)}/></td><td>{row.neg_desc}</td><td>{row.neg_bc}</td><td>{row.par_desc}</td><td>{row.par_bc}</td><td>{row.conv}</td><td>{row.outers_needed}</td><td>{row.cost_drift_pct==null?"—":Number(row.cost_drift_pct).toFixed(1)+"%"}</td><td>{row.problems||"—"}</td></tr>)}</tbody></table></div>
+      <div style={{overflowX:"auto"}}><table><thead><tr><th>Use</th><th>Negative item</th><th>Negative barcode</th><th>Outer item</th><th>Outer barcode</th><th>Conv.</th><th>Break qty</th><th>Cost drift</th><th>Verified</th><th>Actual shelf qty</th><th>Staff remarks</th><th>Warnings</th></tr></thead><tbody>{candidates.map((row,i)=><tr key={String(row.neg_bc)+"-"+String(row.par_bc)+"-"+i}><td><input type="checkbox" checked={row.use!==false} onChange={()=>toggle(i)}/></td><td>{row.neg_desc}</td><td>{row.neg_bc}</td><td>{row.par_desc}</td><td>{row.par_bc}</td><td>{row.conv}</td><td>{row.outers_needed}</td><td>{row.cost_drift_pct==null?"—":Number(row.cost_drift_pct).toFixed(1)+"%"}</td><td>{row.verified?"YES":"—"}</td><td>{row.actual_shelf_qty??"—"}</td><td>{row.staff_remarks??"—"}</td><td>{row.problems||"—"}</td></tr>)}</tbody></table></div>
       <div className="notice" style={{marginTop:12}}><ShieldAlert size={14} style={{display:"inline",marginRight:6}}/>This tool only prepares proposed adjustments. It never posts stock movements to iTrade.</div>
     </div>}
     {combos.length>0&&<div className="card"><h3>Manual review required</h3><p>Multipacks, combos and sets are deliberately excluded from automatic adjustment matching.</p><div style={{overflowX:"auto"}}><table><thead><tr><th>Barcode</th><th>Description</th><th>Reason</th></tr></thead><tbody>{combos.map((r,i)=><tr key={i}><td>{r.neg_bc}</td><td>{r.neg_desc}</td><td>{r.why}</td></tr>)}</tbody></table></div></div>}
