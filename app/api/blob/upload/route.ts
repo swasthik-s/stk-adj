@@ -4,7 +4,7 @@ import { NextResponse } from "next/server";
 export async function POST(request: Request) {
   try {
     const cookie = request.headers.get("cookie") || "";
-    const sessionResponse = await fetch(new URL("/api/auth/session", request.url), {
+    const sessionResponse = await fetch(new URL("/api/backend/auth/session", request.url), {
       headers: { cookie },
       cache: "no-store",
     });
