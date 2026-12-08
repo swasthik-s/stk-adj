@@ -18,7 +18,7 @@ BACKEND = Path(__file__).resolve().parent
 if str(BACKEND) not in sys.path:
     sys.path.insert(0, str(BACKEND))
 
-from core import image_pipeline, item_templates, matching_engine, negative_stock, pdf_pipeline, xlsx_template
+from core import image_pipeline, item_templates, master_audit, matching_engine, negative_stock, pdf_pipeline, xlsx_template
 from core.mongo_store import MongoStore
 
 app = FastAPI(title="STK-ADJ API", version="2.0.0")
@@ -182,77 +182,41 @@ async def image_to_excel(file: UploadFile = File(...), mode: str = Form("Only Ta
         raise HTTPException(422, f"Image OCR failed: {type(exc).__name__}: {exc}") from exc
 
 
+def _audit_result(raw: bytes, mapping: dict[str, Any] | None = None) -> dict[str, Any]:
+    frame, detected, summary = master_audit.audit(raw, mapping)
+    return {"mapping": detected, "summary": summary, "rows": json.loads(frame.to_json(orient="records"))}
+
+
 @app.post("/api/audit/master")
-async def audit_master(file: UploadFile = File(...)) -> dict[str, Any]:
+async def audit_master(file: UploadFile = File(...), mapping: str = Form("{}")) -> dict[str, Any]:
     raw = await read_upload(file, {".csv"})
-    frame = None
-    errors = []
-    for encoding in ("utf-8-sig", "cp1252", "latin-1"):
-        try:
-            frame = pd.read_csv(io.BytesIO(raw), dtype=str, encoding=encoding, sep=",", engine="c", on_bad_lines="warn")
-            if len(frame.columns) == 1:
-                frame = pd.read_csv(io.BytesIO(raw), dtype=str, encoding=encoding, sep=None, engine="python", on_bad_lines="warn")
-            break
-        except Exception as exc:
-            errors.append(f"{encoding}: {exc}")
-    if frame is None:
-        raise HTTPException(422, "Unable to parse CSV: " + " | ".join(errors))
-    aliases = {
-        "Item": ["item name", "item description", "description", "product name", "name", "item"],
-        "Barcode": ["item barcode", "barcode", "bar code", "ean", "item code", "item no", "sku"],
-        "Stock": ["stock", "current stock", "stock qty", "stock quantity", "qty", "quantity", "closing stock", "balance"],
-        "Cost": ["cost", "cost price", "last cost", "wac", "weighted average cost", "purchase price", "unit cost"],
-        "Selling price": ["net mrp", "lp price", "selling price", "sell price", "retail price", "mrp", "sale price"],
-        "Category": ["class", "category", "department", "group", "item category"],
-        "Pack / unit": ["pack qty", "packing", "pack", "unit", "uom"],
-    }
-    normalize = lambda value: " ".join("".join(ch.lower() if ch.isalnum() else " " for ch in str(value)).split())
-    normalized = {normalize(column): column for column in frame.columns}
-    mapping = {key: next((normalized[normalize(alias)] for alias in choices if normalize(alias) in normalized), None) for key, choices in aliases.items()}
+    try:
+        return _audit_result(raw, json.loads(mapping))
+    except Exception as exc:
+        raise HTTPException(422, f"Master audit failed: {type(exc).__name__}: {exc}") from exc
 
-    def numeric(column: str | None) -> pd.Series:
-        if not column:
-            return pd.Series([float("nan")] * len(frame), index=frame.index)
-        values = frame[column].fillna("").astype(str).str.strip().str.replace(",", "", regex=False)
-        values = values.str.replace(r"^\((.*)\)$", r"-\1", regex=True).str.replace(r"[^0-9.\-]", "", regex=True)
-        return pd.to_numeric(values, errors="coerce")
 
-    stock, cost, selling = numeric(mapping["Stock"]), numeric(mapping["Cost"]), numeric(mapping["Selling price"])
-    barcodes = frame[mapping["Barcode"]].fillna("").astype(str).str.strip() if mapping["Barcode"] else pd.Series([""] * len(frame))
-    duplicate_codes = set(barcodes[barcodes.ne("") & barcodes.duplicated(keep=False)].tolist())
-    rows = []
-    for position, (_, row) in enumerate(frame.iterrows()):
-        flags = []
-        stock_value, cost_value, selling_value, barcode = stock.iloc[position], cost.iloc[position], selling.iloc[position], barcodes.iloc[position]
-        if pd.notna(stock_value) and stock_value < 0:
-            flags.append("Negative stock")
-        if pd.notna(cost_value) and pd.notna(selling_value) and cost_value > selling_value:
-            flags.append("Selling below cost")
-        if mapping["Item"] and not str(row.get(mapping["Item"], "")).strip():
-            flags.append("Missing item name")
-        if not mapping["Item"]:
-            flags.append("Item column not mapped")
-        if not barcode:
-            flags.append("Missing barcode")
-        if barcode in duplicate_codes:
-            flags.append("Duplicate barcode")
-        rows.append({
-            "row": position + 2, "barcode": barcode,
-            "item": str(row.get(mapping["Item"], "")) if mapping["Item"] else "",
-            "stock": None if pd.isna(stock_value) else float(stock_value),
-            "cost": None if pd.isna(cost_value) else float(cost_value),
-            "selling_price": None if pd.isna(selling_value) else float(selling_value),
-            "issues": flags,
-        })
-    counts = {
-        "rows": len(frame),
-        "negative_stock": sum("Negative stock" in row["issues"] for row in rows),
-        "below_cost": sum("Selling below cost" in row["issues"] for row in rows),
-        "missing_barcode": sum("Missing barcode" in row["issues"] for row in rows),
-        "missing_name": sum("Missing item name" in row["issues"] for row in rows),
-        "duplicate_barcode": sum("Duplicate barcode" in row["issues"] for row in rows),
-    }
-    return {"mapping": mapping, "counts": counts, "rows": rows}
+@app.post("/api/audit/master/blob")
+async def audit_master_blob(payload: dict[str, Any]) -> dict[str, Any]:
+    raw, _filename = await read_private_blob(payload, {".csv"})
+    try:
+        return _audit_result(raw, payload.get("mapping"))
+    except Exception as exc:
+        raise HTTPException(422, f"Master audit failed: {type(exc).__name__}: {exc}") from exc
+
+
+@app.post("/api/audit/export")
+def export_audit(payload: dict[str, Any]) -> Response:
+    try:
+        frame = pd.DataFrame(payload.get("rows", []))
+        if frame.empty:
+            raise HTTPException(400, "No audit rows to export.")
+        data = master_audit.to_xlsx(frame)
+        return workbook_response(data, "STK-ADJ-Master-Audit.xlsx")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(422, f"Audit export failed: {type(exc).__name__}: {exc}") from exc
 
 
 @app.post("/api/matching/breaks")
