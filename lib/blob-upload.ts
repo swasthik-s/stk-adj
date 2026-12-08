@@ -20,9 +20,12 @@ export async function uploadPrivateFile(
     throw new Error("Upload authorization response is missing its signed URL or pathname.");
   }
 
+  const presignedUrl = grant.presignedUrl;
+  const pathname = grant.pathname;
+
   await new Promise<void>((resolve, reject) => {
     const request = new XMLHttpRequest();
-    request.open("PUT", grant.presignedUrl);
+    request.open("PUT", presignedUrl);
     request.setRequestHeader("Content-Type", contentType);
     request.upload.onprogress = (event) => {
       if (event.lengthComputable) onProgress?.((event.loaded / event.total) * 100);
@@ -39,5 +42,5 @@ export async function uploadPrivateFile(
     request.onabort = () => reject(new Error("Upload was cancelled."));
     request.send(file);
   });
-  return { pathname: grant.pathname };
+  return { pathname };
 }
