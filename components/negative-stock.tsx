@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Download, FileCheck2, Play, ShieldAlert, UploadCloud } from "lucide-react";
 import { uploadPrivateFile } from "@/lib/blob-upload";
 
@@ -10,7 +10,7 @@ function saveBlob(blob: Blob, name: string) {
   a.href = url; a.download = name; a.click();
   URL.revokeObjectURL(url);
 }
-export default function NegativeStockWorkspace() {
+export default function NegativeStockWorkspace({initialSession}:{initialSession?:Candidate|null}) {
   const [master, setMaster] = useState<File | null>(null);
   const [negative, setNegative] = useState<File | null>(null);
   const [threshold, setThreshold] = useState("0.80");
@@ -27,6 +27,7 @@ export default function NegativeStockWorkspace() {
   const [remarks, setRemarks] = useState("OUTER BREAK FOR NEGATIVE STOCK");
   const [perSheet, setPerSheet] = useState("11");
   const selected = useMemo(() => candidates.filter(c => c.use !== false), [candidates]);
+ useEffect(()=>{if(initialSession&&Array.isArray(initialSession.candidates)){setCandidates(initialSession.candidates.map((row:Candidate)=>({...row,use:row.use!==false})));setCombos([]);setSummary({master_items:0,negative_lines:Number(initialSession.neg_lines||0),negative_value:Number(initialSession.neg_value||0),candidate_count:Number(initialSession.n_candidates||initialSession.candidates.length),combo_review_count:0,swap_count:0});setMessage("Saved session restored from MongoDB. Source files are not stored in the session; saved candidates are ready for review and export.");}},[initialSession]);
   async function analyze() {
     if (!master || !negative) { setMessage("Upload both the master CSV and negative-stock XLSX report."); return; }
     setBusy(true); setMessage("Reading source files and running the conservative matcher…");
