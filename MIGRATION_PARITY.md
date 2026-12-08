@@ -20,25 +20,25 @@ The repository also contains substantial stock-adjustment, audit, templates, his
 
 | Capability | Source | Parity requirements | Status |
 |---|---|---|---|
-| PDF to Excel | `views/pdf_tools.py` | Multi-file upload, PDF selection, invoice parsing, table extraction, text extraction, OCR fallback, preview, regex/barcode search, Excel export and skipped-row diagnostics | Not ported |
-| Image to Excel | `views/image_tools.py` | Image upload, OCR extraction, selectable extraction mode, editable grid, XLSX export, raw OCR export | Not ported |
-| Negative-stock import | `views/negative_stock.py` | Master CSV and negative report XLSX/XLS upload, sheet/header detection, manual column mapping, barcode normalization and duplicate detection | Not ported |
-| Negative-stock overview | `views/negative_stock.py` | KPIs, group/category totals, all chart modes, linked category/item exploration, dead barcode and duplicate barcode diagnostics | Not ported |
-| Matching engine | `matching_engine.py` | Conservative bundle-break and wrong-sale matching, thresholds, class/brand/size/variant gates, cost-drift checks, manual-review and skipped-combo output | Core preserved; UI not ported |
-| Candidate review | `views/negative_stock.py` | Candidate filtering, selection/use toggles, value thresholds, dropped-pair review, batch operations | Not ported |
-| Staff verification | `views/negative_stock.py` | Per-section verification workbook, serial/quantity parsing, re-import signed workbook, candidate state update | Not ported |
-| Adjustment sheet generation | `views/negative_stock.py` | One or many sheets, configurable pairs per sheet, remarks/signatories, XLSX output, preview, serial numbering | Not ported |
-| iTrade bulk import | `views/negative_stock.py` | Exact prefix,barcode,cost,quantity text format; quantity conversion; costs to 7 decimals; net-zero validation; copy/download | Not ported |
-| Manual pair | `views/negative_stock.py` | Add/remove manual barcode pairs and include them in build flow | Not ported |
-| Negative-stock archive | `views/negative_stock.py`, `views/history.py` | Saved sessions, snapshots, matching runs, batches, restore into workspace, file re-download and delete | Not ported |
-| Master audit | `views/master_audit.py` | CSV import/mapping, overview, negative, below-cost, data issues, healthy and all-items tables, filters, reports | Not ported |
-| Item request sheets | `views/templates.py`, `item_templates.py` | Creation, activation, description update; GP% calculation; warnings; reference numbering; PDF generation; save/reopen/edit/delete | Not ported |
-| Uploaded Excel layouts | `views/templates.py`, `xlsx_template.py` | Template upload, workbook/sheet selection, automatic detection, manual field mapping, capacity/ruling detection, sample test, fill, formatting and PDF conversion | Not ported |
-| Settings | `views/settings.py`, `mongo_store.py` | Store health/diagnostics, retention, pruning, autosave switches, signatory/default values, matching thresholds, PIN change and sign-out | Not ported |
-| Authentication | `auth.py` | PIN validation, configured DB/secrets PIN priority, attempt limit, authenticated session and sign-out | Not ported |
-| Persistence compatibility | `mongo_store.py` | Preserve existing MongoDB database/collections and records: settings, sessions, snapshots, runs, batches, templates, layouts, binary files and reference counter | Not ported |
-| Excel template engine | `xlsx_template.py` | Keep barcode text formatting, formulas, row insertion, merged cells, styles, print areas and page setup | Core preserved; web integration not ported |
-| Item sheet PDF engine | `item_templates.py` | Keep layouts, GP%/warning rules, signatures and printable output | Core preserved; web integration not ported |
+| PDF to Excel | `views/pdf_tools.py` | Multi-file upload, PDF selection, invoice parsing, table extraction, text extraction, OCR fallback, preview, regex/barcode search, Excel export and skipped-row diagnostics | Partial — original helper pipeline and ZIP exports ported; golden invoice/table/OCR parity not yet tested |
+| Image to Excel | `views/image_tools.py` | Image upload, OCR extraction, selectable extraction mode, editable grid, XLSX export, raw OCR export | Partial — original visual OCR and editable export UI ported; golden image parity not yet tested |
+| Negative-stock import | `views/negative_stock.py` | Master CSV and negative report XLSX/XLS upload, sheet/header detection, manual column mapping, barcode normalization and duplicate detection | Partial — original parsers and private uploads ported; mapping and malformed-file parity pending |
+| Negative-stock overview | `views/negative_stock.py` | KPIs, group/category totals, all chart modes, linked category/item exploration, dead barcode and duplicate barcode diagnostics | Partial — KPIs and category value chart ported; linked/bar/line/area/Pareto/donut modes pending |
+| Matching engine | `matching_engine.py` | Conservative bundle-break and wrong-sale matching, thresholds, class/brand/size/variant gates, cost-drift checks, manual-review and skipped-combo output | Core preserved; web candidate review and APIs partially ported |
+| Candidate review | `views/negative_stock.py` | Candidate filtering, selection/use toggles, value thresholds, dropped-pair review, batch operations | Partial — selection, search and category filters ported; notes, thresholds and dropped-pair detail pending |
+| Staff verification | `views/negative_stock.py` | Per-section verification workbook, serial/quantity parsing, re-import signed workbook, candidate state update | Partial — original workbook generation and re-import candidate updates ported; full staff workbook round-trip tests pending |
+| Adjustment sheet generation | `views/negative_stock.py` | One or many sheets, configurable pairs per sheet, remarks/signatories, XLSX output, preview, serial numbering | Partial — original workbook and TXT generators exposed; workbook parity and edge cases pending |
+| iTrade bulk import | `views/negative_stock.py` | Exact prefix,barcode,cost,quantity text format; quantity conversion; costs to 7 decimals; net-zero validation; copy/download | Partial — original TXT generation is included in ZIP; exact seven-decimal/net-zero regression tests pending |
+| Manual pair | `views/negative_stock.py` | Add/remove manual barcode pairs and include them in build flow | Partial — validated barcode pair API/UI ported; remove/edit and exception cases pending |
+| Negative-stock archive | `views/negative_stock.py`, `views/history.py` | Saved sessions, snapshots, matching runs, batches, restore into workspace, file re-download and delete | Partial — session/run/snapshot/batch listing, session/run restore, batch download/delete and retention APIs ported; full snapshot restore/search pending |
+| Master audit | `views/master_audit.py` | CSV import/mapping, overview, negative, below-cost, data issues, healthy and all-items tables, filters, reports | Partial — classifications, mapping, filters and Excel export ported; compare against original audit outputs |
+| Item request sheets | `views/templates.py`, `item_templates.py` | Creation, activation, description update; GP% calculation; warnings; reference numbering; PDF generation; save/reopen/edit/delete | Partial — PDF generation, reference numbering and saved-template CRUD ported; full field/format parity pending |
+| Uploaded Excel layouts | `views/templates.py`, `xlsx_template.py` | Template upload, workbook/sheet selection, automatic detection, manual field mapping, capacity/ruling detection, sample test, fill, formatting and PDF conversion | Partial — scan/fill and saved-layout CRUD ported; visual mapping, sample validation and PDF conversion pending |
+| Settings | `views/settings.py`, `mongo_store.py` | Store health/diagnostics, retention, pruning, autosave switches, signatory/default values, matching thresholds, PIN change and sign-out | Partial — settings JSON, PIN, storage diagnostics and pruning ported; verify every original setting/default |
+| Authentication | `auth.py` | PIN validation, configured DB/secrets PIN priority, attempt limit, authenticated session and sign-out | Partial — PIN login, signed session cookie, sign-out and attempt limit ported; production security review pending |
+| Persistence compatibility | `mongo_store.py` | Preserve existing MongoDB database/collections and records: settings, sessions, snapshots, runs, batches, templates, layouts, binary files and reference counter | Partial — original MongoDB store and collections retained; staging-database compatibility test pending |
+| Excel template engine | `xlsx_template.py` | Keep barcode text formatting, formulas, row insertion, merged cells, styles, print areas and page setup | Core preserved; web integration partially ported |
+| Item sheet PDF engine | `item_templates.py` | Keep layouts, GP%/warning rules, signatures and printable output | Core preserved; web integration partially ported |
 
 ## Business rules that must not change
 
@@ -54,10 +54,12 @@ The repository also contains substantial stock-adjustment, audit, templates, his
 ## Target architecture
 
 - Frontend: Next.js + TypeScript + Tailwind, deployed to Vercel.
-- Request backend: FastAPI/Python on Vercel Functions for bounded request/response work.
+- Frontend deployment: Next.js Vercel project at the repository root.
+- Backend deployment: separate FastAPI/Python 3.12 Vercel project with Root Directory set to backend/.
+- Same-origin API proxy: Next.js rewrites /api/backend/* to the FastAPI project's /api/* routes; this avoids relying on Vercel Services private beta or conflicting /api route handlers.
 - Durable data: existing MongoDB Atlas database, preserving collection names and document compatibility.
-- Durable file storage: retain MongoDB binary storage for existing files initially; evaluate object storage for new large uploads after compatibility is tested.
-- Long-running/large processing: queue-backed worker. Vercel Daemons are a possible deployment option, but they are currently beta; worker deployment must be validated before depending on it. Do not run an infinite loop in a normal Vercel Function.
+- Durable file storage: preserve existing MongoDB binary records; use authenticated private Vercel Blob uploads for new source documents and large files.
+- Long-running/large processing: Vercel Functions are request-driven and configured to 300 seconds for this backend. Jobs exceeding the plan limit require a durable queue/worker; do not run an infinite loop in a normal Function.
 - Secrets: Vercel environment variables, never committed credentials or fallback production PINs.
 
 ## Migration stages and release gates
@@ -70,11 +72,11 @@ The repository also contains substantial stock-adjustment, audit, templates, his
 - [ ] Establish baseline sample files and golden outputs for each workflow.
 
 ### Stage 1 — platform foundation
-- [ ] Next.js application shell and navigation.
-- [ ] FastAPI API shell and health endpoint.
-- [ ] Secure PIN authentication and server-side session/token handling.
+- [x] Next.js application shell and navigation.
+- [x] FastAPI API shell and health endpoint.
+- [x] Signed-cookie PIN authentication and session/logout API; production review remains.
 - [ ] MongoDB adapter with compatibility tests against existing data.
-- [ ] Durable upload/output storage and background-job status model.
+- [x] Authenticated private Blob uploads and MongoDB-backed generated-file archive APIs.
 - [ ] CI, type checks, Python tests and deployment preview.
 
 ### Stage 2 — document converters

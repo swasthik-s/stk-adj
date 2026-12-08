@@ -1,0 +1,33 @@
+name: STK-ADJ web migration checks
+
+on:
+  push:
+    branches: [vercel-port]
+  pull_request:
+    branches: [vercel-port]
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install
+      - run: npm run build
+        env:
+          PYTHON_API_URL: https://example-backend.vercel.app
+
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip
+      - run: python -m pip install fastapi python-multipart pandas openpyxl "pymongo[srv]" pdfplumber reportlab pillow httpx pytest
+      - run: pytest -q tests/test_matching_logic.py tests/test_api_contract.py
+        env:
+          APP_PIN: ci-test-pin
