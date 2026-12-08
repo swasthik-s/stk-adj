@@ -768,7 +768,11 @@ def save_item_template(payload: dict[str, Any]) -> dict[str, Any]:
         kind = str(payload["kind"])
         header = payload.get("header", {})
         rows = payload.get("rows", [])
-        date_key = re.sub(r"[^0-9]", "", str(header.get("date", "")))[-6:] or "000000"
+        from datetime import datetime
+        try:
+            date_key = datetime.fromisoformat(str(header.get("date", ""))).strftime("%d%m%y")
+        except Exception:
+            date_key = re.sub(r"[^0-9]", "", str(header.get("date", "")))[-6:] or "000000"
         ref = str(payload.get("ref") or store.next_template_ref(kind, date_key))
         filename = str(payload.get("filename") or (ref + ".pdf"))
         pdf = item_templates.build_pdf(kind, header, rows, ref=ref)
