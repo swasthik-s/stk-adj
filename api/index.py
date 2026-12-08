@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 
@@ -17,7 +17,7 @@ BACKEND = ROOT / "backend"
 if str(BACKEND) not in sys.path:
     sys.path.insert(0, str(BACKEND))
 
-from core import item_templates, matching_engine, xlsx_template
+from core import item_templates, matching_engine, negative_stock, xlsx_template
 from core.mongo_store import MongoStore
 
 app = FastAPI(title="STK-ADJ API", version="2.0.0")
@@ -309,3 +309,189 @@ def write_settings(payload: dict[str, Any]) -> dict[str, bool]:
     if not store.save_settings(clean):
         raise HTTPException(500, "Settings could not be saved.")
     return {"saved": True}
+
+
+@app.post("/api/negative-stock/analyze")
+async def analyze_negative_stock(
+    master_file: UploadFile = File(...),
+    negative_file: UploadFile = File(...),
+    threshold: float = Form(0.8),
+    include_swaps: bool = Form(False),
+) -> dict[str, Any]:
+    master_raw = await read_upload(master_file, {".csv"})
+    negative_raw = await read_upload(negative_file, {".xlsx", ".xls"})
+    try:
+        master = negative_stock.load_master(master_raw)
+        negatives = negative_stock.load_negatives(negative_raw)
+        candidates, combos = negative_stock.find_breaks(master, negatives, threshold, True)
+        master_index = master.set_index("Item Barcode").to_dict("index")
+        negative_map = dict(zip(negatives["bc"].astype(str), negatives["qty"]))
+        if len(candidates):
+            candidates["problems"] = candidates.apply(
+                lambda row: "; ".join(negative_stock.validate(row, master_index, negative_map)),
+                axis=1,
+            )
+            candidates["use"] = True
+        else:
+            candidates["problems"] = pd.Series(dtype=str)
+            candidates["use"] = pd.Series(dtype=bool)
+        swaps = negative_stock.find_swaps(master, negatives, 0.85, 0.97, 0.25) if include_swaps else pd.DataFrame()
+        session_id = None
+        run_id = None
+        store = get_store()
+        settings = store.get_settings() if store else {}
+        if store:
+            try:
+                ok, sid = store.save_session(
+                    neg_df=negatives,
+                    source={"master_file": master_file.filename or "", "negative_file": negative_file.filename or ""},
+                    settings={"threshold": threshold},
+                    cand_df=candidates,
+                    note="web analysis",
+                )
+                if ok:
+                    session_id = sid
+                ok_run, rid = store.save_run(
+                    categories=sorted(negatives["category"].dropna().astype(str).unique().tolist()),
+                    mode="bundle-break",
+                    settings={"threshold": threshold},
+                    candidates_df=candidates,
+                    combos_df=combos,
+                    note="STK-ADJ Web",
+                )
+                if ok_run:
+                    run_id = rid
+            except Exception:
+                pass
+        def records(frame: pd.DataFrame) -> list[dict[str, Any]]:
+            if frame is None or frame.empty:
+                return []
+            return __import__("json").loads(frame.to_json(orient="records"))
+        return {
+            "summary": {
+                "master_items": int(len(master)),
+                "negative_lines": int(len(negatives)),
+                "negative_value": round(float(negatives["val"].sum()), 2),
+                "candidate_count": int(len(candidates)),
+                "combo_review_count": int(len(combos)),
+                "swap_count": int(len(swaps)),
+            },
+            "candidates": records(candidates),
+            "combos": records(combos),
+            "swaps": records(swaps),
+            "session_id": session_id,
+            "run_id": run_id,
+        }
+    except Exception as exc:
+        raise HTTPException(422, f"Negative-stock analysis failed: {type(exc).__name__}: {exc}") from exc
+
+
+@app.post("/api/negative-stock/verification")
+def negative_stock_verification(payload: dict[str, Any]) -> Response:
+    try:
+        candidates = pd.DataFrame(payload.get("candidates", []))
+        if candidates.empty:
+            raise HTTPException(400, "No candidates were supplied.")
+        data = negative_stock.make_verification_book(candidates)
+        return Response(data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        headers={"Content-Disposition": 'attachment; filename="STK-ADJ-Verification.xlsx"'})
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(422, f"Verification workbook failed: {type(exc).__name__}: {exc}") from exc
+
+
+@app.post("/api/negative-stock/verification/import")
+async def import_verification(file: UploadFile = File(...)) -> dict[str, Any]:
+    raw = await read_upload(file, {".xlsx"})
+    try:
+        result = negative_stock.read_verification(raw)
+        return {"rows": __import__("json").loads(result.to_json(orient="records")),
+                "verified_count": int(result["_verified"].sum())}
+    except Exception as exc:
+        raise HTTPException(422, f"Verification import failed: {type(exc).__name__}: {exc}") from exc
+
+
+@app.post("/api/negative-stock/build")
+def build_negative_adjustments(payload: dict[str, Any]) -> Response:
+    try:
+        selected = [row for row in payload.get("candidates", []) if row.get("use", True)]
+        if not selected:
+            raise HTTPException(400, "Select at least one candidate.")
+        per_sheet = max(1, min(60, int(payload.get("pairs_per_sheet", 11))))
+        prefix = str(payload.get("prefix", "SML")).strip() or "SML"
+        date_text = str(payload.get("date", ""))
+        prepared = str(payload.get("prepared", ""))
+        checked = str(payload.get("checked", ""))
+        verified = str(payload.get("verified", ""))
+        remarks = str(payload.get("remarks", "OUTER BREAK FOR NEGATIVE STOCK"))
+        live = bool(payload.get("live", True))
+        lines = [
+            negative_stock.Line(
+                str(row["par_bc"]), str(row["par_desc"]),
+                "OFR" if float(row.get("conv", 1)) != 1 else "PCS",
+                float(row["outers_needed"]), float(row["par_cost"]),
+                str(row["neg_bc"]), str(row["neg_desc"]), "PCS",
+                float(row.get("conv", 1)),
+            )
+            for row in selected
+        ]
+        chunks = [lines[index:index + per_sheet] for index in range(0, len(lines), per_sheet)]
+        workbook = negative_stock.build_workbook(chunks, remarks, date_text, prepared, checked, verified, live=live)
+        combined_txt, residual = negative_stock.make_txt(lines, prefix)
+        work_rows = []
+        for sheet_no, chunk in enumerate(chunks, 1):
+            for line in chunk:
+                outer, single = line.rows()
+                work_rows.append({
+                    "FILE": f"ADJ_{sheet_no:03d}", "OUTER BARCODE": outer[0],
+                    "SINGLE BARCODE": single[0], "OUTER ITEM": outer[1],
+                    "SINGLE ITEM": single[1], "CONV": line.conv,
+                    "OUTER QTY": outer[3], "SINGLE QTY": single[3],
+                    "COST OUTER": outer[4], "COST SINGLE": single[4],
+                    "OUTER VALUE": outer[5], "SINGLE VALUE": single[5],
+                    "DIFFERENCE": round(outer[5] + single[5], 2),
+                })
+        working = io.BytesIO()
+        work_df = pd.DataFrame(work_rows)
+        for column in ("OUTER BARCODE", "SINGLE BARCODE"):
+            work_df[column] = work_df[column].astype(str)
+        with pd.ExcelWriter(working, engine="openpyxl") as writer:
+            work_df.to_excel(writer, sheet_name="WORKING", index=False)
+        import zipfile
+        archive = io.BytesIO()
+        stamp = date_text.replace("-", "") or "DRAFT"
+        files_to_save = {
+            f"ADJUSTMENTS_{stamp}.xlsx": workbook,
+            f"ADJUSTMENTS_{stamp}.txt": combined_txt,
+            f"WORKING_{stamp}.xlsx": working.getvalue(),
+        }
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
+            for name, data in files_to_save.items():
+                bundle.writestr(name, data)
+            for index, chunk in enumerate(chunks, 1):
+                txt, _ = negative_stock.make_txt(chunk, prefix)
+                bundle.writestr(f"ADJ_{index:03d}.txt", txt)
+        store = get_store()
+        saved_batch = None
+        if store:
+            ok, result = store.save_batch(
+                label=f"{date_text} · {len(lines)} pairs · {len(chunks)} sheets",
+                files=files_to_save,
+                meta={"remarks": remarks, "pairs": len(lines), "sheets": len(chunks), "per_sheet": per_sheet, "residual": residual},
+                run_id=payload.get("run_id"),
+            )
+            if ok:
+                saved_batch = result
+        return Response(
+            archive.getvalue(), media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="STK-ADJ-{stamp}.zip"',
+                     "X-STK-ADJ-Pairs": str(len(lines)),
+                     "X-STK-ADJ-Sheets": str(len(chunks)),
+                     "X-STK-ADJ-Net": str(residual["net"]),
+                     "X-STK-ADJ-Saved-Batch": saved_batch or ""},
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(422, f"Adjustment workbook generation failed: {type(exc).__name__}: {exc}") from exc
