@@ -7,8 +7,8 @@ import { toast } from "sonner";
 import { BusyButton, FileDrop, JsonEditor, ListSkeleton, Notice, SectionCard } from "@/components/ui-kit";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { downloadBlob, errorMessage, getJson, saveBlob, sendJson } from "@/lib/api";
-import { uploadPrivateFile } from "@/lib/blob-upload";
+import { downloadBlob, errorMessage, getJson, saveBlob, sendForm, sendJson } from "@/lib/api";
+import { fileForm, fileToBase64, sendFileJson } from "@/lib/local-upload";
 
 type SavedLayout = { kind: string; filename: string; note?: string; at?: string };
 
@@ -37,7 +37,6 @@ const DEFAULT_ROWS = JSON.stringify(
 
 export default function CustomLayoutWorkspace() {
   const [file, setFile] = useState<File | null>(null);
-  const [pathname, setPathname] = useState("");
   const [layout, setLayout] = useState("");
   const [layoutKind, setLayoutKind] = useState("creation");
   const [savedKind, setSavedKind] = useState("");
@@ -82,12 +81,8 @@ export default function CustomLayoutWorkspace() {
     setBusy(true);
     setMessage({ tone: "info", text: "Scanning workbook structure…" });
     try {
-      const stored = await uploadPrivateFile(file);
-      setPathname(stored.pathname);
       setSavedKind("");
-      const data = await sendJson<{ layout: unknown; sheets: string[] }>("/api/layouts/scan/blob", {
-        pathname: stored.pathname,
-      });
+      const data = await sendFileJson<{ layout: unknown; sheets: string[] }>("/api/layouts/scan", file);
       setLayout(JSON.stringify(data.layout, null, 2));
       setMessage({
         tone: "success",
@@ -102,10 +97,10 @@ export default function CustomLayoutWorkspace() {
   }
 
   async function saveLayout() {
-    if (!pathname || !layout) return;
+    if (!file || !layout) return;
     setBusy(true);
     try {
-      await sendJson("/api/layouts/save", { pathname, kind: layoutKind, layout: JSON.parse(layout) });
+      await sendForm("/api/layouts/save", fileForm(file, { kind: layoutKind, layout }, "workbook"));
       setSavedKind(layoutKind);
       await refreshSaved();
       setMessage({ tone: "success", text: `Saved the ${layoutKind} layout to MongoDB.` });
@@ -123,7 +118,6 @@ export default function CustomLayoutWorkspace() {
       const data = await getJson<{ layout: unknown; filename: string }>(`/api/layouts/saved/${kind}`);
       setLayout(JSON.stringify(data.layout, null, 2));
       setSavedKind(kind);
-      setPathname("");
       setLayoutKind(kind);
       setMessage({ tone: "info", text: `Loaded the saved ${kind} layout (${data.filename}).` });
     } catch (error) {
@@ -148,7 +142,7 @@ export default function CustomLayoutWorkspace() {
       setMessage({ tone: "warning", text: "Scan or load a saved layout first." });
       return;
     }
-    if (!pathname && !savedKind) {
+    if (!file && !savedKind) {
       setMessage({ tone: "warning", text: "No source workbook. Scan a new template or load a saved layout." });
       return;
     }
@@ -156,17 +150,23 @@ export default function CustomLayoutWorkspace() {
     try {
       const parsedRows = JSON.parse(rows);
       if (!Array.isArray(parsedRows)) throw new Error("Rows must be a JSON array.");
-      const payload = { layout: JSON.parse(layout), header: JSON.parse(header), rows: parsedRows };
-      const url = pathname ? "/api/layouts/fill/blob" : `/api/layouts/fill/saved/${savedKind}`;
-      const { blob } = await downloadBlob(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...payload,
-          pathname,
-          filename: "STK-ADJ-Custom-Layout.xlsx",
-        }),
-      });
+      const payload = {
+        layout: JSON.parse(layout),
+        header: JSON.parse(header),
+        rows: parsedRows,
+        filename: "STK-ADJ-Custom-Layout.xlsx",
+      };
+      const { blob } = file
+        ? await downloadBlob("/api/layouts/fill", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ...payload, template_base64: await fileToBase64(file) }),
+          })
+        : await downloadBlob(`/api/layouts/fill/saved/${savedKind}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
       saveBlob(blob, "STK-ADJ-Custom-Layout.xlsx");
       setMessage({
         tone: "success",
@@ -200,7 +200,6 @@ export default function CustomLayoutWorkspace() {
           onFile={(selection) => {
             setFile(selection);
             setLayout("");
-            setPathname("");
             setSavedKind("");
           }}
           disabled={busy}
@@ -269,7 +268,7 @@ export default function CustomLayoutWorkspace() {
                     <SelectItem value="description">Description</SelectItem>
                   </SelectContent>
                 </Select>
-                <Button variant="outline" size="sm" onClick={saveLayout} disabled={busy || !pathname}>
+                <Button variant="outline" size="sm" onClick={saveLayout} disabled={busy || !file}>
                   <Save />
                   Save layout
                 </Button>

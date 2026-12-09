@@ -28,7 +28,6 @@ in `.env.local` to let `npm run dev` proxy `/api/*` here.
 | --- | --- |
 | `MONGODB_URI` | MongoDB connection string used by the archive, settings, templates and layouts |
 | `MONGODB_DATABASE` | Database name (default `stockadj`) |
-| `BLOB_READ_WRITE_TOKEN` | Read access to private Vercel Blob uploads (injected by Vercel) |
 
 ## Tests
 
@@ -36,5 +35,5 @@ in `.env.local` to let `npm run dev` proxy `/api/*` here.
 pytest -q
 ```
 
-`tests/test_api_contract.py` exercises HTTP validation without MongoDB, Blob or OCR.
+`tests/test_api_contract.py` exercises HTTP validation without MongoDB or OCR.
 `tests/test_matching_logic.py` covers the matcher rules.

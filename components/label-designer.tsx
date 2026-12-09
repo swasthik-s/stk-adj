@@ -48,9 +48,12 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { LABEL_SIZES, LABEL_SIZES_BY_CATEGORY, getLabelSize, labelSizeDetail } from "@/lib/label-sizes";
 import type { LabelSize } from "@/lib/label-sizes";
 import { imageElementFromFile, rasterizeImage, refreshImageRasters } from "@/lib/label-image";
+import { BATCH_FIELDS } from "@/lib/label-batch";
+import { saveLabelTemplate } from "@/lib/label-templates";
 import {
   BARCODE_SYMBOLOGIES,
   LAYER_NAMES,
+  TEXT_FONTS,
   buildZpl,
   createElement,
   defaultDesign,
@@ -65,6 +68,7 @@ import type {
   LabelDesign,
   LabelElement,
   Rotation,
+  TextFont,
 } from "@/lib/zpl";
 import { ZPL_COMMANDS } from "@/lib/zpl-commands";
 import { cn } from "@/lib/utils";
@@ -638,6 +642,19 @@ export default function LabelDesignerWorkspace() {
     toast.success("Downloaded .prn file", { description: "Send it to the printer with ~HS or a raw port." });
   }
 
+  function saveAsPrintTemplate() {
+    try {
+      const firstText = design.elements.find((element) => element.type === "text");
+      const suffix = firstText && firstText.type === "text" ? firstText.text.replace(/\{\{|\}\}/g, "").slice(0, 22) : "";
+      const template = saveLabelTemplate(`${sizeName}${suffix ? ` · ${suffix}` : ""}`, design);
+      toast.success(`Saved “${template.name}”`, {
+        description: "Printing → Batch print merges CSV rows into this template.",
+      });
+    } catch {
+      toast.error("Could not save the print template");
+    }
+  }
+
   function saveDraft() {
     try {
       // Rasters are large and can be rebuilt from the stored source, so leave them out.
@@ -668,11 +685,21 @@ export default function LabelDesignerWorkspace() {
         ...parsed,
         widthIn: Number.isFinite(parsed.widthIn) ? parsed.widthIn : parsed.widthDots / dpi,
         heightIn: Number.isFinite(parsed.heightIn) ? parsed.heightIn : parsed.heightDots / dpi,
-        elements: parsed.elements.map((element) =>
-          element.type === "image"
-            ? { ...element, threshold: element.threshold ?? 160, bitmap: element.bitmap ?? null }
-            : element,
-        ),
+        elements: parsed.elements.map((element) => {
+          if (element.type === "image") {
+            return { ...element, threshold: element.threshold ?? 160, bitmap: element.bitmap ?? null };
+          }
+          if (element.type === "text") {
+            return {
+              ...element,
+              font: element.font ?? "0",
+              blockWidth: element.blockWidth ?? 0,
+              align: element.align ?? "L",
+              maxLines: element.maxLines ?? 3,
+            };
+          }
+          return element;
+        }),
       };
       const elements = await refreshRasters(normalized.elements);
       setDesign({ ...normalized, elements });
@@ -684,7 +711,7 @@ export default function LabelDesignerWorkspace() {
   }
 
   return (
-    <div className="flex h-[calc(100vh-3.5rem)] flex-col overflow-hidden bg-background">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-background">
       <input
         ref={fileInputRef}
         type="file"
@@ -778,6 +805,7 @@ export default function LabelDesignerWorkspace() {
               <DropdownMenuLabel>Draft</DropdownMenuLabel>
               <DropdownMenuItem onSelect={saveDraft}>Save to this browser</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => void loadDraft()}>Restore saved draft</DropdownMenuItem>
+              <DropdownMenuItem onSelect={saveAsPrintTemplate}>Save as print template</DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 onSelect={() => {
@@ -943,6 +971,46 @@ export default function LabelDesignerWorkspace() {
                         onChange={(event) => updateSelected({ text: event.target.value })}
                         className="text-sm"
                       />
+                      <div className="flex flex-wrap gap-1">
+                        {BATCH_FIELDS.map((field) => (
+                          <button
+                            key={field.key}
+                            type="button"
+                            title={`Insert the ${field.label} column from a batch`}
+                            onClick={() =>
+                              updateSelected({
+                                text: selected.text.trim()
+                                  ? `${selected.text} ${field.token}`
+                                  : field.token,
+                              })
+                            }
+                            className="rounded border border-border px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                          >
+                            {field.token}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label className="text-[11px] text-muted-foreground">Font (^A)</Label>
+                      <Select
+                        value={selected.font}
+                        onValueChange={(value) => updateSelected({ font: value as TextFont })}
+                      >
+                        <SelectTrigger className="h-8 w-full text-xs">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {TEXT_FONTS.map((font) => (
+                            <SelectItem key={font.value} value={font.value}>
+                              {font.label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <p className="text-[10px] text-muted-foreground">
+                        {TEXT_FONTS.find((font) => font.value === selected.font)?.detail}
+                      </p>
                     </div>
                     <div className="grid grid-cols-2 gap-2">
                       <NumberField
@@ -957,7 +1025,41 @@ export default function LabelDesignerWorkspace() {
                         onChange={(width) => updateSelected({ width })}
                         suffix="dots"
                       />
+                      <NumberField
+                        label="Field width (^FB)"
+                        value={selected.blockWidth}
+                        onChange={(blockWidth) => updateSelected({ blockWidth })}
+                        suffix="dots"
+                      />
+                      <NumberField
+                        label="Max lines"
+                        value={selected.maxLines}
+                        onChange={(maxLines) => updateSelected({ maxLines: Math.max(1, maxLines) })}
+                        min={1}
+                        max={99}
+                      />
                     </div>
+                    {selected.blockWidth > 0 ? (
+                      <div className="space-y-1.5">
+                        <Label className="text-[11px] text-muted-foreground">Alignment (^FB)</Label>
+                        <Select
+                          value={selected.align}
+                          onValueChange={(value) => updateSelected({ align: value as "L" | "C" | "R" })}
+                        >
+                          <SelectTrigger className="h-7 w-full text-xs">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="L">Left</SelectItem>
+                            <SelectItem value="C">Centre</SelectItem>
+                            <SelectItem value="R">Right</SelectItem>
+                          </SelectContent>
+                        </Select>
+                        <p className="text-[10px] leading-relaxed text-muted-foreground">
+                          Field width wraps the text inside ^FB. Set it to 0 to keep a single line.
+                        </p>
+                      </div>
+                    ) : null}
                     <div className="flex items-center justify-between rounded-md border border-border px-2.5 py-2">
                       <Label htmlFor="reverse-text" className="text-xs font-normal">
                         Reverse (^FR)
@@ -998,6 +1100,23 @@ export default function LabelDesignerWorkspace() {
                         onChange={(event) => updateSelected({ data: event.target.value })}
                         className="h-7 font-mono text-xs"
                       />
+                      <div className="flex flex-wrap gap-1">
+                        {BATCH_FIELDS.map((field) => (
+                          <button
+                            key={field.key}
+                            type="button"
+                            title={`Encode the ${field.label} column from a batch`}
+                            onClick={() =>
+                              updateSelected({
+                                data: /^\{\{[^}]+\}\}$/.test(selected.data) || !selected.data ? field.token : selected.data,
+                              })
+                            }
+                            className="rounded border border-border px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                          >
+                            {field.token}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                     <div className="grid grid-cols-2 gap-2">
                       <NumberField
@@ -1042,6 +1161,19 @@ export default function LabelDesignerWorkspace() {
                         onChange={(event) => updateSelected({ data: event.target.value })}
                         className="font-mono text-xs"
                       />
+                      <div className="flex flex-wrap gap-1">
+                        {BATCH_FIELDS.map((field) => (
+                          <button
+                            key={field.key}
+                            type="button"
+                            title={`Encode the ${field.label} column from a batch`}
+                            onClick={() => updateSelected({ data: field.token })}
+                            className="rounded border border-border px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                          >
+                            {field.token}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                     <div className="grid grid-cols-2 gap-2">
                       <NumberField

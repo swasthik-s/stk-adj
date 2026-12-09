@@ -19,8 +19,8 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { downloadBlob, errorMessage, formatNumber, saveBlob, sendJson } from "@/lib/api";
-import { uploadPrivateFile } from "@/lib/blob-upload";
+import { downloadBlob, errorMessage, formatNumber, saveBlob, sendForm } from "@/lib/api";
+import { fileForm } from "@/lib/local-upload";
 
 type Cell = string | number | boolean | null | undefined;
 type AuditRow = Record<string, Cell>;
@@ -79,7 +79,6 @@ type AuditResponse = {
 
 export default function MasterAuditWorkspace() {
   const [file, setFile] = useState<File | null>(null);
-  const [pathname, setPathname] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [rows, setRows] = useState<AuditRow[]>([]);
@@ -91,8 +90,9 @@ export default function MasterAuditWorkspace() {
   const [category, setCategory] = useState("All");
   const [sort, setSort] = useState<string>("Item");
 
-  async function audit(path: string, map?: Record<string, string | null>) {
-    const data = await sendJson<AuditResponse>("/api/audit/master/blob", { pathname: path, mapping: map });
+  async function audit(source: File, map?: Record<string, string | null>) {
+    const form = fileForm(source, { mapping: JSON.stringify(map ?? {}) });
+    const data = await sendForm<AuditResponse>("/api/audit/master", form);
     setRows(data.rows ?? []);
     setCounts(data.summary ?? {});
     setMapping(data.mapping ?? {});
@@ -104,9 +104,7 @@ export default function MasterAuditWorkspace() {
     setBusy(true);
     setError("");
     try {
-      const stored = await uploadPrivateFile(file);
-      setPathname(stored.pathname);
-      await audit(stored.pathname);
+      await audit(file);
       toast.success("Masterlist audit complete.");
     } catch (caught) {
       const message = errorMessage(caught, "Audit failed.");
@@ -117,11 +115,11 @@ export default function MasterAuditWorkspace() {
   }
 
   async function remap() {
-    if (!pathname) return;
+    if (!file) return;
     setBusy(true);
     setError("");
     try {
-      await audit(pathname, mapping);
+      await audit(file, mapping);
       toast.success("Column mapping applied.");
     } catch (caught) {
       setError(errorMessage(caught, "Mapping failed."));
@@ -204,7 +202,6 @@ export default function MasterAuditWorkspace() {
           onFile={(selection) => {
             setFile(selection);
             setRows([]);
-            setPathname("");
           }}
           disabled={busy}
         />
@@ -229,7 +226,7 @@ export default function MasterAuditWorkspace() {
             title="Column mapping"
             description="Automatic detection is editable. Re-run the audit after changing mappings."
             actions={
-              <Button variant="outline" size="sm" onClick={remap} disabled={busy || !pathname}>
+              <Button variant="outline" size="sm" onClick={remap} disabled={busy || !file}>
                 <RefreshCw />
                 Apply mapping
               </Button>

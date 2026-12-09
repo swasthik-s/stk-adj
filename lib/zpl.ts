@@ -10,11 +10,18 @@ type BaseElement = {
   y: number;
 };
 
+export type TextFont = "0" | "A" | "B" | "C" | "D" | "E" | "F" | "G" | "H";
+
 export type TextElement = BaseElement & {
   type: "text";
   text: string;
   height: number;
   width: number;
+  font: TextFont;
+  /** ^FB field-block width in dots; 0 disables wrapping. */
+  blockWidth: number;
+  align: "L" | "C" | "R";
+  maxLines: number;
   rotation: Rotation;
   reverse: boolean;
 };
@@ -103,6 +110,18 @@ export const BARCODE_SYMBOLOGIES: Array<{ value: BarcodeSymbology; label: string
   { value: "pdf417", label: "PDF417 (^B7)", hint: "2D, stacked, large payloads" },
 ];
 
+export const TEXT_FONTS: Array<{ value: TextFont; label: string; detail: string }> = [
+  { value: "0", label: "Scalable (^A0)", detail: "Any dot size, sharp at 203 and 300 dpi" },
+  { value: "A", label: "Bitmap A", detail: "9 × 5 dots per character" },
+  { value: "B", label: "Bitmap B", detail: "11 × 7 dots per character" },
+  { value: "C", label: "Bitmap C", detail: "18 × 10 dots per character" },
+  { value: "D", label: "Bitmap D", detail: "18 × 10 dots per character" },
+  { value: "E", label: "Bitmap E", detail: "28 × 15 dots per character" },
+  { value: "F", label: "Bitmap F", detail: "26 × 13 dots per character" },
+  { value: "G", label: "Bitmap G", detail: "60 × 40 dots per character" },
+  { value: "H", label: "Bitmap H", detail: "21 × 13 dots per character" },
+];
+
 export const LAYER_NAMES: Record<ElementType, string> = {
   text: "Text",
   barcode: "Barcode",
@@ -123,7 +142,19 @@ export function createElement(type: ElementType, x: number, y: number): LabelEle
   const base = { id: elementId(type), x, y };
   switch (type) {
     case "text":
-      return { ...base, type, text: "NEW TEXT", height: 30, width: 0, rotation: "N", reverse: false };
+      return {
+        ...base,
+        type,
+        text: "NEW TEXT",
+        height: 30,
+        width: 0,
+        font: "0",
+        blockWidth: 0,
+        align: "L",
+        maxLines: 3,
+        rotation: "N",
+        reverse: false,
+      };
     case "barcode":
       return {
         ...base,
@@ -174,6 +205,7 @@ export function fitElements(elements: LabelElement[], from: Dims, to: Dims): Lab
           y,
           height: bounded(element.height * sy, to.height, 6),
           width: element.width > 0 ? bounded(element.width * sx, to.width, 1) : 0,
+          blockWidth: element.blockWidth > 0 ? bounded(element.blockWidth * sx, to.width - x, 8) : 0,
         };
       case "barcode":
         return {
@@ -219,7 +251,7 @@ export function fitElements(elements: LabelElement[], from: Dims, to: Dims): Lab
 export function defaultElements(): LabelElement[] {
   return [
     { id: "border", type: "box", x: 16, y: 16, width: 780, height: 1186, thickness: 2, rounding: 0 },
-    { id: "title", type: "text", x: 48, y: 56, text: "PRODUCT LABEL", height: 40, width: 0, rotation: "N", reverse: false },
+    { id: "title", type: "text", x: 48, y: 56, text: "PRODUCT LABEL", height: 40, width: 0, font: "0", blockWidth: 0, align: "L", maxLines: 3, rotation: "N", reverse: false },
     {
       id: "barcode",
       type: "barcode",
@@ -232,8 +264,8 @@ export function defaultElements(): LabelElement[] {
       humanReadable: true,
       rotation: "N",
     },
-    { id: "sku", type: "text", x: 48, y: 340, text: "SKU 00012345", height: 28, width: 0, rotation: "N", reverse: false },
-    { id: "price", type: "text", x: 500, y: 56, text: "$19.99", height: 46, width: 0, rotation: "N", reverse: false },
+    { id: "sku", type: "text", x: 48, y: 340, text: "SKU 00012345", height: 28, width: 0, font: "0", blockWidth: 0, align: "L", maxLines: 3, rotation: "N", reverse: false },
+    { id: "price", type: "text", x: 500, y: 56, text: "$19.99", height: 46, width: 0, font: "0", blockWidth: 0, align: "L", maxLines: 3, rotation: "N", reverse: false },
     { id: "qr", type: "qr", x: 600, y: 200, data: "https://example.com/p/00012345", magnification: 5, errorCorrection: "Q", rotation: "N" },
   ];
 }
@@ -286,7 +318,11 @@ function elementZpl(element: LabelElement, index: number) {
     case "text": {
       const width = element.width > 0 ? element.width : element.height;
       const reverse = element.reverse ? "^FR" : "";
-      return `${origin}^FX ${index + 1} text^FS${origin}^A0${element.rotation},${element.height},${width}${reverse}${fieldData(element.text)}`;
+      const block =
+        element.blockWidth > 0
+          ? `^FB${Math.round(element.blockWidth)},${Math.max(1, Math.round(element.maxLines))},0,${element.align},0`
+          : "";
+      return `${origin}^FX ${index + 1} text^FS${origin}${block}^A${element.font}${element.rotation},${element.height},${width}${reverse}${fieldData(element.text)}`;
     }
     case "barcode":
       return `${origin}^FX ${index + 1} barcode^FS${origin}${barcodeCommand(element)}${fieldData(element.data)}`;

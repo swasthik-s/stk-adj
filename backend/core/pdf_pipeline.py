@@ -1,5 +1,6 @@
 """Vercel-safe PDF processing pipeline extracted from the original PDF-to-Excel workflow."""
 import io
+import json
 import re
 import pandas as pd
 import pdfplumber
@@ -380,4 +381,15 @@ def process_pdf(raw: bytes, source_name: str = "document", only_data: bool = Tru
     text_rows = [{"page": page["n"], "line": index+1, "text": line}
                  for page in pages for index,line in enumerate(page["text"].splitlines()) if line.strip()]
     files[f"{stem}_text_lines.xlsx"] = to_excel({"LINES": pd.DataFrame(text_rows)})
+    preview = {"columns": [], "rows": []}
+    sample = None
+    if len(invoice):
+        sample = invoice.drop(columns=["SL"])
+    elif kept:
+        sample = kept[0][1]
+    if sample is not None:
+        sample = sample.head(500).fillna("")
+        preview = {"columns": [str(column) for column in sample.columns],
+                   "rows": json.loads(sample.to_json(orient="records"))}
+    summary["preview"] = preview
     return files, summary

@@ -14,12 +14,6 @@
   },
   "rewrites": [
     {
-      "source": "/blob/(.*)",
-      "destination": {
-        "service": "app"
-      }
-    },
-    {
       "source": "/api/(.*)",
       "destination": {
         "service": "backend"

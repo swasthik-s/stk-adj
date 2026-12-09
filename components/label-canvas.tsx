@@ -266,13 +266,19 @@ export function LabelCanvas({
             >
               <div className="overflow-hidden" style={clip}>
                 {element.type === "text" ? (
-                <span
-                  className={cn("block whitespace-pre font-mono leading-none", element.reverse && "bg-black text-white")}
-                  style={{ fontSize: Math.max(8, element.height * zoom) }}
-                >
-                  {element.text}
-                </span>
-              ) : null}
+                  <span
+                    className={cn("block font-mono leading-none", element.reverse && "bg-black text-white")}
+                    style={{
+                      fontSize: Math.max(8, element.height * zoom),
+                      width: element.blockWidth > 0 ? Math.max(8, element.blockWidth * zoom) : undefined,
+                      whiteSpace: element.blockWidth > 0 ? "pre-wrap" : "pre",
+                      wordBreak: element.blockWidth > 0 ? "break-word" : undefined,
+                      textAlign: element.align === "C" ? "center" : element.align === "R" ? "right" : "left",
+                    }}
+                  >
+                    {element.text}
+                  </span>
+                ) : null}
 
               {element.type === "barcode" ? <BarcodeGraphic element={element} zoom={zoom} /> : null}
 

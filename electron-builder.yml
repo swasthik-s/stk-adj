@@ -1,0 +1,30 @@
+appId: com.stkadj.desktop
+productName: STK-ADJ
+copyright: STK-ADJ
+directories:
+  output: release
+  buildResources: build
+asar: true
+files:
+  - electron/**/*
+  - package.json
+  - "!**/*.map"
+extraResources:
+  # The Next standalone bundle: server.js, its node_modules, .next/static, public.
+  - from: .next/standalone
+    to: app
+    filter:
+      - "**/*"
+      - "!**/*.map"
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: ${productName}-${version}-${arch}.${ext}
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  shortcutName: STK-ADJ

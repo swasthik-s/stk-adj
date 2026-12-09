@@ -98,6 +98,37 @@ def engine():
         _ENGINE = RapidOCR()
     return _ENGINE
 
+def split_text(text, mode="Only Table"):
+    """Split pasted text into rows and cells.
+
+    Tabs win, then two or more spaces, then semicolons, then commas, so
+    numbers such as 1,200.00 stay in one cell when tabs are present.
+    """
+    rows = []
+    for line in str(text).replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        if not line.strip():
+            continue
+        if "\t" in line:
+            cells = line.split("\t")
+        elif re.search(r"\s{2,}", line):
+            cells = re.split(r"\s{2,}", line)
+        elif line.count(";") >= 2:
+            cells = line.split(";")
+        elif line.count(",") >= 1:
+            cells = line.split(",")
+        else:
+            cells = [line]
+        rows.append([cell.strip() for cell in cells])
+    return rows
+
+
+def analyze_text(text, mode: str = "Only Table"):
+    rows = split_text(text, mode)
+    frame = make_frame(rows, mode)
+    raw_text = "\n".join("\t".join(row) for row in rows)
+    return frame, raw_text
+
+
 def analyze_image(raw: bytes, mode: str = "Only Table"):
     if np is None or RapidOCR is None:
         raise RuntimeError(OCR_ERROR or "RapidOCR is unavailable.")

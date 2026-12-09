@@ -25,9 +25,28 @@ is served by Next.js and every API route by the FastAPI service.
 | **Custom layouts** | Scans an uploaded XLSX/XLSM template, stores its field mapping, and fills it while preserving the original workbook styling. |
 | **Archive & history** | Browses saved analysis sessions, snapshots, matching runs and generated batches, restores sessions back into the negative-stock workspace, and downloads archived files. |
 | **Settings** | Edits the stored application settings document and shows MongoDB collection counts, retention status and pruning. |
+| **Item master** | Imports the masterlist (CSV, TSV, XLSX, XLS), maps columns, keeps one live catalogue in the browser, edits items inline or in bulk, values stock, and exports CSV or XLSX. Product images come from Open Food Facts. |
+| **Image fixer** | Finds a pack shot for each item: web image search with a confidence score, barcode lookup, pasted link, clear or replace, bulk fetch for missing images, and an image report. Every change is audited. |
+| **Product detail** | Opens from Item master or Image fixer: pricing intelligence with the category rule and a recommended price, market position, stock and demand, replenishment, image source and item activity. |
+| **Item fixer** | Clears missing cost and price, fixes negative stock, breaks outers, merges duplicate barcodes and similar names, repairs packaging conversion, and links extra barcodes with a unit and a conversion factor. |
+| **Repricer** | Applies a GP target, floor, ceiling and competitor strategy per category, simulates price points with rounding and guardrails, and sends price moves to approval. |
+| **Risk analyser** | Scores pricing, inventory, expiry, purchasing and sales risk with evidence, money at stake and a corrective action, and exports the register. |
+| **Order creator** | Builds replenishment from daily sales, lead time, safety days, open PO, MOQ and pack size, and submits a draft purchase order for approval. |
+| **Promotion hub** | Simulates percentage, fixed, bundle and buy-X-get-Y promotions on incremental gross profit, with below-cost and stock-shortfall checks. |
+| **Reports** | Category valuation, margin bands, risk distribution, top stock value, supplier and governance counts, ready to export. |
+| **Approvals** | Holds price changes, merges, stock corrections, bundle breaks, purchase orders and promotions until an approver applies them, and keeps the audit trail. |
+| **Administration** | Sets the role and approval rights, tunes low-margin, expiry, cover and lead-time thresholds, and backs up, restores or clears the workspace. |
+| **AI workspace** | Answers questions from a compact snapshot of the catalogue. It reads only and never writes. |
 
 > Stock adjustments are **review-only**. The application prepares workbooks and TXT files; it never
 > posts movements back into iTrade.
+
+Catalogue data, category rules, approvals, the audit trail, the role and the analysis thresholds live in
+browser `localStorage` under `stk-adj.catalogue.v1`. Nothing is sent to a cloud store. Use
+**Administration → Backup** to export a snapshot and **Restore** to load one.
+
+The AI workspace uses any OpenAI-compatible endpoint. Set `OPENAI_API_KEY` for a cloud model, or run a
+local model with no key: `OPENAI_BASE_URL=http://127.0.0.1:11434/v1` and `OPENAI_MODEL=llama3.2` (Ollama).
 
 ---
 
@@ -36,29 +55,29 @@ is served by Next.js and every API route by the FastAPI service.
 ```
                       ┌──────────────────────────────────────────┐
   Browser  ──────────▶│  Next.js service (repo root)             │
-                      │  App Router UI · /blob/upload route      │
+                      │  App Router UI                           │
                       └───────────────┬──────────────────────────┘
-                                      │  /api/*  (Vercel Services rewrite)
+                                      │  /api/*  (file bytes in the request)
                       ┌───────────────▼──────────────────────────┐
                       │  FastAPI service (backend/)              │
                       │  converters · matching · templates       │
-                      └───────┬───────────────────────┬──────────┘
-                              │                       │
-                    ┌─────────▼────────┐     ┌────────▼─────────┐
-                    │  MongoDB Atlas   │     │  Vercel Blob     │
-                    │  archive/settings│     │  (private files) │
-                    └──────────────────┘     └──────────────────┘
+                      └───────────────┬──────────────────────────┘
+                                      │
+                            ┌─────────▼──────────┐
+                            │  MongoDB archive   │
+                            │  settings·layouts  │
+                            └────────────────────┘
 ```
 
-Large files never pass through a function body. The browser asks `/blob/upload` for a short-lived,
-path-scoped private PUT URL, uploads directly to Vercel Blob, then sends only the pathname to FastAPI.
+There is no cloud object storage. The browser holds the user's file, sends it with the API request,
+and no server-side copy is kept. The desktop build points at the local FastAPI service, so file work
+runs fully offline.
 
 ### Request routing (`vercel.json`)
 
 | Path | Service |
 | --- | --- |
 | `/api/*` | FastAPI (`backend/`) |
-| `/blob/*` | Next.js route handler for upload authorization |
 | everything else | Next.js |
 
 ---
@@ -66,11 +85,11 @@ path-scoped private PUT URL, uploads directly to Vercel Blob, then sends only th
 ## Repository layout
 
 ```
-app/                      Next.js App Router (layout, page, globals.css, blob/upload route)
+app/                      Next.js App Router (layout, page, globals.css)
 components/               Workspace screens
   ui/                     shadcn/ui primitives (generated, checked in)
   ui-kit.tsx              Shared page header, stat cards, notices, file drops, JSON editor
-lib/                      API client, blob upload client, cn() helper
+lib/                      API client, local upload helpers, cn() helper
 backend/
   index.py                FastAPI app and every /api route
   core/                   Processing engines (pure Python, no UI framework)
@@ -93,7 +112,6 @@ components.json           shadcn/ui configuration
 | `lucide-react` | Icons |
 | `sonner` | Toast notifications |
 | `class-variance-authority`, `clsx`, `tailwind-merge` | Variant styling and class merging |
-| `@vercel/blob` | Signed private upload URLs |
 
 ### Backend engines (`backend/core`)
 
@@ -107,6 +125,7 @@ components.json           shadcn/ui configuration
 | `item_templates.py` | ReportLab request PDFs (creation, activation, description) |
 | `xlsx_template.py` | Template scanning and style-preserving fill |
 | `mongo_store.py` | MongoDB archive, settings, templates and retention |
+| `catalogue.py` | Masterlist parsing, workbook export and Open Food Facts image lookup |
 
 ---
 
@@ -225,7 +244,6 @@ On Vercel the same paths are routed by `vercel.json` instead, and `PYTHON_API_UR
 | --- | --- | --- | --- |
 | `MONGODB_URI` | FastAPI | yes for archive/settings | `mongodb+srv://…` connection string. Without it, archive, settings, saved templates and layouts return `503`. |
 | `MONGODB_DATABASE` | FastAPI | no | Defaults to `stockadj`. |
-| `BLOB_READ_WRITE_TOKEN` | Next.js + FastAPI | yes for file workflows | Provided automatically when a Vercel Blob store is connected to the project. |
 | `PYTHON_API_URL` | Next.js | local only | Backend origin used by the development proxy. |
 
 Copy `.env.example` to `.env.local` and fill in the values. Secrets are read on the server only;
@@ -235,15 +253,13 @@ the browser never receives the Blob token or the Mongo URI.
 
 ## Deploying to Vercel
 
-1. **Create a private Blob store** in Vercel and connect it to the project, so both services receive
-   `BLOB_READ_WRITE_TOKEN`.
-2. **Import the repository** as one project. Framework preset: **Services**. Root directory: `/`.
+1. **Import the repository** as one project. Framework preset: **Services**. Root directory: `/`.
    `vercel.json` already declares the two services and the rewrites.
-3. **Set environment variables** for Preview and Production: `MONGODB_URI`, `MONGODB_DATABASE`.
+2. **Set environment variables** for Preview and Production: `MONGODB_URI`, `MONGODB_DATABASE`.
    Use a separate database for Preview so test runs cannot touch production records.
-4. **Deploy.** The Next.js service builds from the repository root; the FastAPI service builds from
+3. **Deploy.** The Next.js service builds from the repository root; the FastAPI service builds from
    `backend/` with entrypoint `index:app`.
-5. **Smoke-test** `/api/health`, a PDF conversion, one negative-stock analysis and an archive load.
+4. **Smoke-test** `/api/health`, a PDF conversion, one negative-stock analysis and an archive load.
 
 ### Build and quality gates
 
@@ -265,22 +281,22 @@ All routes are prefixed with `/api`.
 | Method | Route | Purpose |
 | --- | --- | --- |
 | GET | `/health` | Service status and MongoDB connectivity |
-| POST | `/converters/pdf` · `/converters/pdf/blob` | PDF to Excel (direct upload / private Blob pathname) |
-| POST | `/converters/image/analyze` · `/converters/image/blob/analyze` | Image OCR to rows |
-| POST | `/converters/image` · `/converters/image/export` | Image to XLSX / multi-format export |
-| POST | `/audit/master` · `/audit/master/blob` · `/audit/export` | Masterlist audit and export |
+| POST | `/converters/pdf` | PDF to Excel (file sent in the request); returns the ZIP and a result token |
+| GET | `/converters/pdf/result/{token}` · `/result/{token}/download` | File list, preview rows and one-file download |
+| POST | `/converters/image/analyze` · `/text/analyze` | Image OCR or pasted text to rows |
+| POST | `/converters/image` · `/converters/image/export` | Image to XLSX, CSV, TXT, raw text or ZIP |
+| POST | `/audit/master` · `/audit/export` | Masterlist audit and export |
 | POST | `/matching/breaks` · `/matching/swaps` | Matching over generated data |
-| POST | `/negative-stock/analyze` · `/negative-stock/analyze/blob` | Negative-stock analysis |
+| POST | `/negative-stock/analyze` | Negative-stock analysis |
 | POST | `/negative-stock/verification` · `/verification/import` · `/verification/apply` | Staff verification round-trip |
 | POST | `/negative-stock/manual-pair` · `/negative-stock/build` | Manual pairs and adjustment ZIP |
 | POST | `/item-templates/pdf` · `/item-templates/save` | Request PDF generation and archiving |
 | GET/DELETE | `/item-templates` · `/item-templates/{id}` · `/item-templates/{id}/pdf` | Saved requests |
-| POST | `/layouts/scan` · `/layouts/scan/blob` · `/layouts/fill` · `/layouts/fill/blob` | Template scanning and filling |
+| POST | `/layouts/scan` · `/layouts/fill` · `/layouts/save` | Template scanning and filling |
 | GET/POST/DELETE | `/layouts/saved` · `/layouts/saved/{kind}` · `/layouts/fill/saved/{kind}` | Saved layouts |
 | GET/PUT | `/settings` · `/settings/storage` · `/settings/prune` | Settings, storage and retention |
 | GET | `/archive/sessions` · `/archive/snapshots` · `/archive/runs` · `/archive/batches` | Archive listings |
 | GET/DELETE | `/archive/{collection}/{id}` · `/archive/batches/{id}/files/{name}` | Archive records and files |
-| POST | `/blob/upload` (Next.js route) | Issue a signed private upload URL |
 
 Errors are returned as `{"detail": "..."}`; the frontend surfaces that message directly.
 
@@ -291,10 +307,9 @@ Errors are returned as `{"detail": "..."}`; the frontend surfaces that message d
 - **This deployment is unauthenticated.** Anyone with the URL can call the API and process files.
   Put Vercel Deployment Protection (or application authentication) in front of it before connecting
   confidential supplier or inventory data.
-- Blob storage is **private**: object URLs are not public, and upload grants are scoped to one PUT,
-  one content type, one pathname, a 15-minute expiry and 50 MB.
-- Uploads through the Next.js route are limited to the file types listed above; the FastAPI direct
-  upload routes cap at 4 MB (use the Blob path for anything larger).
+- There is **no cloud object storage**. Every upload goes straight to FastAPI in the request and is
+  capped at 50 MB. Vercel-hosted functions reject request bodies above their platform limit (about
+  4.5 MB), so run the desktop build against the local FastAPI service for large supplier files.
 - The FastAPI service runs as a function with a 300-second ceiling and must stay under Vercel's
   bundle size limit. Longer jobs need a queue and worker rather than a request-scoped function.
 - MongoDB is optional. Without it the processing tools still work; archive, settings, saved templates
@@ -308,7 +323,7 @@ Errors are returned as `{"detail": "..."}`; the frontend surfaces that message d
 | --- | --- |
 | `API offline` badge | Backend service failed to build, or `/api/health` is unreachable. Check the Vercel function logs. |
 | `503` on archive/settings | `MONGODB_URI` missing, or the cluster is unreachable from the function region. |
-| `Could not authorize private upload` | Blob store not connected to the project, or `BLOB_READ_WRITE_TOKEN` absent. |
+| `413` on a large upload | The hosted API rejected a request body above its platform limit. Use the local FastAPI service for large files. |
 | `OCR failed` / RapidOCR unavailable | OCR wheels did not install for the Python runtime; check the service build log. |
 | Empty workbook on template fill | The scanned layout mapping points at the wrong sheet or start row — edit the layout JSON and refill. |
 

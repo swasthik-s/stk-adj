@@ -21,8 +21,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { downloadBlob, errorMessage, formatCurrency, formatNumber, saveBlob, sendForm, sendJson } from "@/lib/api";
-import { uploadPrivateFile } from "@/lib/blob-upload";
+import { downloadBlob, errorMessage, formatCurrency, formatNumber, saveBlob, sendForm } from "@/lib/api";
 
 type Cell = string | number | boolean | null | undefined;
 type Candidate = Record<string, Cell>;
@@ -68,8 +67,6 @@ export default function NegativeStockWorkspace({ initialSession }: { initialSess
   const [master, setMaster] = useState<File | null>(null);
   const [negative, setNegative] = useState<File | null>(null);
   const [verificationFile, setVerificationFile] = useState<File | null>(null);
-  const [masterPathname, setMasterPathname] = useState("");
-  const [negativePathname, setNegativePathname] = useState("");
 
   const [threshold, setThreshold] = useState("0.80");
   const [includeSwaps, setIncludeSwaps] = useState(false);
@@ -148,18 +145,15 @@ export default function NegativeStockWorkspace({ initialSession }: { initialSess
       return;
     }
     setBusy(true);
-    setMessage({ tone: "info", text: "Uploading files privately and running the conservative matcher…" });
+    setMessage({ tone: "info", text: "Sending both files and running the conservative matcher…" });
     try {
-      const [masterBlob, negativeBlob] = await Promise.all([uploadPrivateFile(master), uploadPrivateFile(negative)]);
-      setMasterPathname(masterBlob.pathname);
-      setNegativePathname(negativeBlob.pathname);
-      setMessage({ tone: "info", text: "Files uploaded. Analysing negative-stock lines…" });
-      const data = await sendJson<AnalyzeResponse>("/api/negative-stock/analyze/blob", {
-        master_pathname: masterBlob.pathname,
-        negative_pathname: negativeBlob.pathname,
-        threshold: Number(threshold),
-        include_swaps: includeSwaps,
-      });
+      const form = new FormData();
+      form.append("master_file", master, master.name);
+      form.append("negative_file", negative, negative.name);
+      form.append("threshold", threshold);
+      form.append("include_swaps", String(includeSwaps));
+      setMessage({ tone: "info", text: "Files received. Analysing negative-stock lines…" });
+      const data = await sendForm<AnalyzeResponse>("/api/negative-stock/analyze", form);
       setCandidates((data.candidates || []).map((row) => ({ ...row, use: row.use !== false })));
       setCombos(data.combos || []);
       setSwaps(data.swaps || []);
@@ -200,7 +194,7 @@ export default function NegativeStockWorkspace({ initialSession }: { initialSess
   }
 
   async function addManualPair() {
-    if (!masterPathname || !negativePathname) {
+    if (!master || !negative) {
       setMessage({
         tone: "warning",
         text: "Run stock analysis first; manual pairs need the uploaded masterlist and negative report.",
@@ -209,14 +203,14 @@ export default function NegativeStockWorkspace({ initialSession }: { initialSess
     }
     setBusy(true);
     try {
-      const data = await sendJson<{ candidate: Candidate }>("/api/negative-stock/manual-pair", {
-        master_pathname: masterPathname,
-        negative_pathname: negativePathname,
-        source_barcode: manualSource,
-        target_barcode: manualTarget,
-        outer_qty: Number(manualQty),
-        conversion: Number(manualConv),
-      });
+      const form = new FormData();
+      form.append("master_file", master, master.name);
+      form.append("negative_file", negative, negative.name);
+      form.append("source_barcode", manualSource);
+      form.append("target_barcode", manualTarget);
+      form.append("outer_qty", manualQty);
+      form.append("conversion", manualConv);
+      const data = await sendForm<{ candidate: Candidate }>("/api/negative-stock/manual-pair", form);
       setCandidates((current) => [...current, { ...data.candidate, use: true }]);
       setManualSource("");
       setManualTarget("");

@@ -2,6 +2,7 @@
   "name": "stk-adj",
   "version": "2.0.0",
   "private": true,
+  "main": "electron/main.cjs",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -10,10 +11,13 @@
     "typecheck": "tsc --noEmit",
     "dev:all": "node scripts/dev.mjs",
     "dev:api": "node scripts/dev.mjs api",
-    "dev:web": "node scripts/dev.mjs web"
+    "dev:web": "node scripts/dev.mjs web",
+    "desktop": "electron .",
+    "desktop:build": "node scripts/desktop-build.mjs",
+    "desktop:pack": "node scripts/desktop-build.mjs --pack",
+    "desktop:printer": "node scripts/desktop-printer.mjs"
   },
   "dependencies": {
-    "@vercel/blob": "^2.9.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "jsbarcode": "^3.12.3",
@@ -36,6 +40,8 @@
     "@types/qrcode": "^1.5.6",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "electron": "^45.6.1",
+    "electron-builder": "^26.0.0",
     "eslint": "^9.0.0",
     "eslint-config-next": "^16.0.0",
     "tailwindcss": "^4.0.0",
