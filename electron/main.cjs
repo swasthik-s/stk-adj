@@ -208,6 +208,12 @@ function installProtocolHandler() {
   });
 }
 
+function cancelledError() {
+  const error = new Error("The print job was cancelled.");
+  error.code = "cancelled";
+  return error;
+}
+
 function safe(handler) {
   return async (...args) => {
     try {
@@ -251,15 +257,48 @@ function registerIpc() {
   );
   ipcMain.handle(
     "printers:print",
-    safe(async (_event, printerId, base64) => {
+    safe(async (event, printerId, base64, options) => {
       const bytes = Buffer.from(String(base64 || ""), "base64");
-      const result = await engine.print(String(printerId), bytes);
+      const parent = BrowserWindow.fromWebContents(event.sender) || mainWindow || undefined;
+      const ask = !options || options.prompt !== false;
+      let savePath = null;
+
+      if (ask) {
+        const choice = await dialog.showMessageBox(parent, {
+          type: "question",
+          title: "Print label",
+          message: "Save the print job as a .prn file?",
+          detail:
+            "The .prn file holds the exact data the printer gets, so you can print it again later without this app.",
+          buttons: ["Save .prn and print", "Print only", "Cancel"],
+          defaultId: 0,
+          cancelId: 2,
+          noLink: true,
+        });
+        if (choice.response === 2) throw cancelledError();
+        if (choice.response === 0) {
+          const stamp = new Date()
+            .toISOString()
+            .replace(/[:T]/g, "-")
+            .slice(0, 19);
+          const picked = await dialog.showSaveDialog(parent, {
+            title: "Save the .prn file",
+            defaultPath: path.join(app.getPath("documents"), `stk-adj-${stamp}.prn`),
+            filters: [{ name: "Print file", extensions: ["prn"] }],
+          });
+          if (picked.canceled || !picked.filePath) throw cancelledError();
+          savePath = picked.filePath;
+        }
+      }
+
+      const result = await engine.print(String(printerId), bytes, { savePath });
       return {
         bytes: result.bytes,
         chunks: result.chunks,
         milliseconds: result.milliseconds,
         transport: result.transport,
         printer: result.printer,
+        savedTo: result.savedTo,
       };
     }),
   );

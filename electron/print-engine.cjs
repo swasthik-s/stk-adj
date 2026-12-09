@@ -166,6 +166,30 @@ function createEngine(options) {
   const dataDir = options.dataDir;
   const tmpDir = options.tmpDir || os.tmpdir();
   const selectionFile = path.join(dataDir, "printer-selection.json");
+  const helperDir = path.join(dataDir, "print-helpers");
+  let helperScript = null;
+
+  /**
+   * PowerShell cannot run a file inside app.asar, so the script is copied to
+   * the user data folder on first use and refreshed when its bytes change.
+   */
+  function ensureRawScript() {
+    if (helperScript) return helperScript;
+    const target = path.join(helperDir, "raw-print.ps1");
+    const source = fs.readFileSync(RAW_SCRIPT);
+    let current = null;
+    try {
+      current = fs.readFileSync(target);
+    } catch {
+      current = null;
+    }
+    if (!current || sha1(current) !== sha1(source)) {
+      fs.mkdirSync(helperDir, { recursive: true });
+      fs.writeFileSync(target, source);
+    }
+    helperScript = target;
+    return target;
+  }
 
   let cache = { at: 0, queues: null, raw: [] };
   let inflight = null;
@@ -274,13 +298,23 @@ function createEngine(options) {
   }
 
   async function runRawScript(printerName, filePath, dryRun) {
+    let script;
+    try {
+      script = ensureRawScript();
+    } catch (cause) {
+      const error = new Error("The bundled print helper could not be unpacked to disk.");
+      error.code = "helper";
+      error.hint = `Check write access to ${helperDir}.`;
+      error.cause = cause;
+      throw error;
+    }
     const args = [
       "-NoProfile",
       "-NonInteractive",
       "-ExecutionPolicy",
       "Bypass",
       "-File",
-      RAW_SCRIPT,
+      script,
       "-Printer",
       printerName,
       "-Path",
@@ -315,8 +349,11 @@ function createEngine(options) {
       id: "spooler",
       label: "Windows spooler (RAW)",
       supports: (queue) => Boolean(queue && queue.name),
-      print: async (queue, bytes) => {
-        const file = path.join(tmpDir, `stk-adj-${crypto.randomUUID()}.prn`);
+      print: async (queue, bytes, options = {}) => {
+        // `savePath` keeps the file the operator picked; otherwise it is a temp copy.
+        const savePath = options.savePath ? String(options.savePath) : null;
+        const file = savePath || path.join(tmpDir, `stk-adj-${crypto.randomUUID()}.prn`);
+        if (savePath) fs.mkdirSync(path.dirname(savePath), { recursive: true });
         fs.writeFileSync(file, bytes);
         try {
           const result = await runRawScript(queue.name, file, false);
@@ -333,12 +370,14 @@ function createEngine(options) {
                 : "Confirm the queue name in Devices and Printers, then rescan in this dialog.";
             throw error;
           }
-          return { bytes: Number(result.bytes) || bytes.length, chunks: 1 };
+          return { bytes: Number(result.bytes) || bytes.length, chunks: 1, savedTo: savePath };
         } finally {
-          try {
-            fs.unlinkSync(file);
-          } catch {
-            /* temp cleanup is best effort */
+          if (!savePath) {
+            try {
+              fs.unlinkSync(file);
+            } catch {
+              /* temp cleanup is best effort */
+            }
           }
         }
       },
@@ -359,8 +398,9 @@ function createEngine(options) {
    * Print raw bytes to a queue.
    * @param {string} printerId
    * @param {Buffer} bytes
+   * @param {{savePath?: string}} [options] Keep the spool file at this path.
    */
-  async function print(printerId, bytes) {
+  async function print(printerId, bytes, options = {}) {
     if (!bytes || bytes.length === 0) {
       const error = new Error("The print job is empty.");
       error.code = "empty";
@@ -377,12 +417,13 @@ function createEngine(options) {
 
     const transport = pickTransport(queue);
     const started = Date.now();
-    const result = await transport.print(queue, bytes);
+    const result = await transport.print(queue, bytes, options);
     return {
       printer: queue,
       transport: transport.id,
       bytes: result.bytes,
       chunks: result.chunks,
+      savedTo: result.savedTo || null,
       milliseconds: Date.now() - started,
     };
   }

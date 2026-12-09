@@ -59,6 +59,8 @@ export type DesktopPrintResult = {
   chunks: number;
   milliseconds: number;
   transport: string;
+  /** Set when the operator saved the job as a .prn file. */
+  savedTo?: string | null;
 };
 
 type BridgeResult<T> =
@@ -107,8 +109,10 @@ function unwrap<T>(result: BridgeResult<T>): T {
   });
 }
 
-function describeCode(code: string): "open" | "transfer" | "disconnected" | "unsupported" | "empty" | "interface" {
+function describeCode(code: string): "open" | "cancelled" | "transfer" | "disconnected" | "unsupported" | "empty" | "interface" {
   switch (code) {
+    case "cancelled":
+      return "cancelled";
     case "missing":
       return "disconnected";
     case "empty":
@@ -218,7 +222,12 @@ export function desktopPrinter(info: DesktopPrinterInfo): DirectPrinter {
       onProgress?.(0, bytes.length);
       const result = unwrap(await bridge.printers.print(info.id, toBase64(bytes)));
       onProgress?.(result.bytes, result.bytes);
-      return { bytes: result.bytes, chunks: result.chunks, milliseconds: result.milliseconds };
+      return {
+        bytes: result.bytes,
+        chunks: result.chunks,
+        milliseconds: result.milliseconds,
+        savedTo: result.savedTo ?? null,
+      };
     },
     close: async () => {
       open = false;

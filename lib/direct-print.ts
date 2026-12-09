@@ -29,6 +29,8 @@ export type TransmissionResult = {
   chunks: number;
   /** Wall-clock duration of the transmission. */
   milliseconds: number;
+  /** Path of the .prn file the operator chose to keep, when there is one. */
+  savedTo?: string | null;
 };
 
 export type DirectPrintErrorCode =

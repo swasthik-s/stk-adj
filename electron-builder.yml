@@ -16,6 +16,12 @@ extraResources:
     filter:
       - "**/*"
       - "!**/*.map"
+  # electron-builder skips this folder, and server.js fails without it.
+  - from: .next/standalone/node_modules
+    to: app/node_modules
+    filter:
+      - "**/*"
+      - "!**/*.map"
 win:
   target:
     - target: nsis

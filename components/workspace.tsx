@@ -16,6 +16,7 @@ import { useTheme } from "next-themes";
 import AiWorkspace from "@/components/ai-workspace";
 import ApprovalsWorkspace from "@/components/approvals";
 import ArchiveWorkspace from "@/components/archive";
+import A4LabelSheetWorkspace from "@/components/a4-labels";
 import BatchPrintWorkspace from "@/components/batch-print";
 import CatalogueWorkspace from "@/components/catalogue";
 import CustomLayoutWorkspace from "@/components/custom-layouts";
@@ -25,6 +26,7 @@ import ImageWorkspace from "@/components/image-workspace";
 import ItemFixerWorkspace from "@/components/item-fixer";
 import ItemTemplatesWorkspace from "@/components/item-templates";
 import LabelDesignerWorkspace from "@/components/label-designer";
+import LabelStudioWorkspace from "@/components/label-studio";
 import MasterAuditWorkspace from "@/components/master-audit";
 import NegativeStockWorkspace from "@/components/negative-stock";
 import OrderCreatorWorkspace from "@/components/order-creator";
@@ -71,6 +73,8 @@ const WORKSPACE_CARDS: ModuleMeta[] = [
   MODULES.layouts,
   MODULES.labels,
   MODULES.batch,
+  MODULES.sheet,
+  MODULES.studio,
   MODULES.approvals,
   MODULES.governance,
   MODULES.archive,
@@ -78,7 +82,7 @@ const WORKSPACE_CARDS: ModuleMeta[] = [
 ];
 
 /** Workspaces that manage their own scrolling and fill the content area. */
-const FULL_BLEED: ModuleId[] = ["labels", "batch"];
+const FULL_BLEED: ModuleId[] = ["labels", "batch", "sheet", "studio"];
 
 type HealthState = "checking" | "online" | "offline";
 
@@ -436,6 +440,8 @@ export default function Workspace() {
                 ) : null}
                 {active === "labels" ? <LabelDesignerWorkspace /> : null}
                 {active === "batch" ? <BatchPrintWorkspace /> : null}
+                {active === "sheet" ? <A4LabelSheetWorkspace /> : null}
+                {active === "studio" ? <LabelStudioWorkspace /> : null}
                 {active === "settings" ? <SettingsWorkspace /> : null}
               </>
             )}

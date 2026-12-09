@@ -45,7 +45,7 @@ import {
   rowsFromMatrix,
   sampleRows,
 } from "@/lib/label-batch";
-import { isDisconnectError } from "@/lib/direct-print";
+import { DirectPrintError, isDisconnectError } from "@/lib/direct-print";
 import { isDesktopHost, onDesktopPrintersChanged, restoreDesktopPrinter } from "@/lib/desktop-printers";
 import type { DirectPrinter } from "@/lib/direct-print";
 import type { BatchRow, ColumnMapping } from "@/lib/label-batch";
@@ -342,10 +342,14 @@ export default function BatchPrintWorkspace() {
       const result = await printer.write(zpl, (sent, size) => setProgress({ sent, total: size || 1 }));
 
       toast.success(`Sent ${result.bytes.toLocaleString()} bytes to ${printer.name}`, {
-        description: `${rows.length} rows · ${totalLabels} labels · ${result.chunks} writes · confirm the output at the printer.`,
+        description: result.savedTo
+          ? `${rows.length} rows · ${totalLabels} labels · saved ${result.savedTo}`
+          : `${rows.length} rows · ${totalLabels} labels · ${result.chunks} writes · confirm the output at the printer.`,
       });
     } catch (error) {
-      if (isDisconnectError(error)) {
+      if (error instanceof DirectPrintError && error.code === "cancelled") {
+        toast.info("Print cancelled");
+      } else if (isDisconnectError(error)) {
         setPrinter(null);
         toast.error("The printer disconnected during the job", { description: "Reconnect and print again." });
         setPrinterOpen(true);

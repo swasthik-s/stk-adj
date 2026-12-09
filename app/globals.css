@@ -1,6 +1,23 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 
+/* Self-hosted fonts. No network fetch, so the packaged app never falls back. */
+@font-face {
+  font-family: "Sora";
+  font-style: normal;
+  font-weight: 100 800;
+  font-display: swap;
+  src: url("/fonts/sora-latin.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 100 800;
+  font-display: swap;
+  src: url("/fonts/jetbrains-mono-latin.woff2") format("woff2");
+}
+
 @custom-variant dark (&:is(.dark *));
 
 :root {
@@ -79,8 +96,8 @@
 }
 
 @theme inline {
-  --font-sans: var(--font-sora), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-mono: var(--font-mono-code), ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-sans: "Sora", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -142,5 +159,423 @@
   }
   ::selection {
     @apply bg-foreground/15 text-foreground;
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * A4 shelf label sheet: six labels per page (2 columns × 3 rows).
+ * Screen preview and print use the same markup, so what you see prints.
+ * ------------------------------------------------------------------ */
+
+.a4-sheet {
+  box-sizing: border-box;
+  width: 198mm;
+  min-height: 285mm;
+  display: grid;
+  align-content: start;
+  justify-content: start;
+  background: #ffffff;
+  color: #111111;
+  font-family: "Sora", Helvetica, Arial, sans-serif;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+.a4-label {
+  box-sizing: border-box;
+  height: 100%;
+  display: grid;
+  grid-template-rows: calc(12mm * var(--k, 1)) minmax(0, 1fr) calc(27mm * var(--k, 1));
+  border: 0.7pt solid #111111;
+  background: #ffffff;
+  overflow: hidden;
+  break-inside: avoid;
+}
+
+.a4-label--blank {
+  border: 0.7pt dashed #d9d9d9;
+}
+
+.a4-label__logo {
+  flex: none;
+  width: auto;
+  max-width: 42%;
+  object-fit: contain;
+}
+
+.a4-label__brand-text {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.a4-label--plain {
+  border-color: transparent;
+}
+
+.a4-label--plain .a4-label__cell + .a4-label__cell {
+  border-left-color: transparent;
+}
+
+.a4-label--plain .a4-label__foot {
+  border-top-color: transparent;
+}
+
+.a4-label__brand {
+  display: flex;
+  gap: calc(2mm * var(--k, 1));
+  align-items: center;
+  justify-content: center;
+  padding: 0 calc(2mm * var(--k, 1));
+  background: #111111;
+  color: #ffffff;
+  border-bottom: calc(0.9mm * var(--k, 1)) solid #c9a24a;
+  font-size: calc(14pt * var(--k, 1));
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.24em;
+  text-indent: 0.24em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.a4-label__main,
+.a4-label__foot {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) calc(var(--lw, 96mm) * 0.35);
+  min-height: 0;
+}
+
+.a4-label__foot {
+  border-top: 0.7pt solid #111111;
+}
+
+.a4-label__cell {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.a4-label__cell + .a4-label__cell {
+  border-left: 0.7pt solid #111111;
+}
+
+.a4-label__cap {
+  flex: none;
+  margin: 0;
+  padding: calc(1.7mm * var(--k, 1)) 1.5mm calc(1.5mm * var(--k, 1));
+  background: #f1f1f1;
+  border-bottom: 0.5pt solid #cfcfcf;
+  color: #5a5a5a;
+  font-size: max(4pt, calc(6pt * var(--k, 1)));
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  text-align: center;
+}
+
+.a4-label__val {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(2mm * var(--k, 1)) 2mm;
+  overflow: hidden;
+  text-align: center;
+}
+
+.a4-label__name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-weight: 800;
+  line-height: 1.02;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+.a4-label--left .a4-label__val {
+  justify-content: flex-start;
+  text-align: left;
+}
+
+.a4-label--left .a4-label__cap {
+  padding-left: 3mm;
+  text-align: left;
+}
+
+/* ------------------------------------------------------------------ *
+ * Saved templates: absolutely placed elements, measured in millimetres.
+ * ------------------------------------------------------------------ */
+
+.a4-template {
+  position: relative;
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+  background: #ffffff;
+  break-inside: avoid;
+}
+
+.a4-template__inner {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: top left;
+  color: #111111;
+}
+
+/* ------------------------------------------------------------------ *
+ * Market label: green double frame, brand header, PLU box and price band.
+ * ------------------------------------------------------------------ */
+
+.a4-market {
+  --frame: #0b6b3a;
+  box-sizing: border-box;
+  position: relative;
+  height: 100%;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  gap: calc(1.6mm * var(--mk, 1));
+  padding: calc(2.8mm * var(--mk, 1));
+  border: calc(1mm * var(--mk, 1)) solid var(--frame);
+  border-radius: calc(3.5mm * var(--mk, 1));
+  background: #ffffff;
+  color: #111111;
+  overflow: hidden;
+  break-inside: avoid;
+}
+
+.a4-market::after {
+  content: "";
+  position: absolute;
+  inset: calc(1.1mm * var(--mk, 1));
+  border: calc(0.3mm * var(--mk, 1)) solid var(--frame);
+  border-radius: calc(2.6mm * var(--mk, 1));
+  pointer-events: none;
+}
+
+.a4-market__head {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: calc(2mm * var(--mk, 1));
+  padding-bottom: calc(1.2mm * var(--mk, 1));
+  border-bottom: calc(0.5mm * var(--mk, 1)) solid var(--frame);
+  min-width: 0;
+}
+
+.a4-market__logo {
+  flex: none;
+  width: auto;
+  max-width: 32%;
+  max-height: calc(9mm * var(--mk, 1));
+  object-fit: contain;
+}
+
+.a4-market__brand {
+  margin: 0;
+  font-size: calc(13pt * var(--mk, 1));
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.a4-market__tagline {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: calc(1.2mm * var(--mk, 1));
+  margin: calc(0.9mm * var(--mk, 1)) 0 0;
+  font-size: max(4pt, calc(5.5pt * var(--mk, 1)));
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 1.1;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.a4-market__tagline::before,
+.a4-market__tagline::after {
+  content: "";
+  flex: none;
+  width: calc(5mm * var(--mk, 1));
+  height: calc(0.4mm * var(--mk, 1));
+  background: var(--frame);
+}
+
+.a4-market__body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: calc(2mm * var(--mk, 1));
+  min-height: 0;
+}
+
+.a4-market__name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  font-weight: 800;
+  line-height: 0.98;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+
+.a4-market__plu {
+  width: calc(var(--lw, 63mm) * 0.3);
+  border: calc(0.5mm * var(--mk, 1)) solid var(--frame);
+  border-radius: calc(1.8mm * var(--mk, 1));
+  overflow: hidden;
+}
+
+.a4-market__plu-cap {
+  display: block;
+  padding: calc(0.7mm * var(--mk, 1)) 0;
+  background: var(--frame);
+  color: #ffffff;
+  font-size: max(4pt, calc(7pt * var(--mk, 1)));
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.14em;
+  text-indent: 0.14em;
+  text-align: center;
+}
+
+.a4-market__plu-val {
+  display: block;
+  padding: calc(1mm * var(--mk, 1)) 0;
+  font-size: calc(13pt * var(--mk, 1));
+  font-weight: 800;
+  line-height: 1;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.a4-market__foot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: calc(1.4mm * var(--mk, 1));
+  padding: calc(1mm * var(--mk, 1)) calc(1.8mm * var(--mk, 1));
+  border: calc(0.5mm * var(--mk, 1)) solid var(--frame);
+  border-radius: calc(2mm * var(--mk, 1));
+  min-width: 0;
+}
+
+.a4-market__cur {
+  font-size: calc(8pt * var(--mk, 1));
+  font-weight: 800;
+  line-height: 1;
+}
+
+.a4-market__rule {
+  flex: none;
+  align-self: stretch;
+  width: calc(0.4mm * var(--mk, 1));
+  background: var(--frame);
+}
+
+.a4-market__amount {
+  font-size: calc(19pt * var(--mk, 1));
+  font-weight: 800;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.a4-market__unit {
+  font-size: calc(8pt * var(--mk, 1));
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.a4-market__origin {
+  margin: 0;
+  font-size: max(4pt, calc(5.5pt * var(--mk, 1)));
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+.a4-label__plu {
+  font-size: calc(20pt * var(--k, 1));
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.a4-label__price {
+  font-size: calc(21pt * var(--k, 1));
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+}
+
+.a4-label__origin {
+  font-size: calc(11pt * var(--k, 1));
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  overflow-wrap: anywhere;
+}
+
+/* The print copy lives in its own element attached to <body>. */
+.a4-print-root {
+  display: none;
+}
+
+@media print {
+  @page {
+    size: A4;
+    margin: 6mm;
+  }
+
+  html,
+  body {
+    height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+  }
+
+  body > *:not(.a4-print-root) {
+    display: none !important;
+  }
+
+  .a4-print-root {
+    display: block !important;
+  }
+
+  .a4-sheet {
+    break-after: page;
+    page-break-after: always;
+  }
+
+  .a4-sheet:last-child {
+    break-after: auto;
+    page-break-after: auto;
+  }
+
+  .a4-label--blank {
+    border-color: transparent;
   }
 }

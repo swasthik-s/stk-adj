@@ -8,10 +8,12 @@ import {
   FileSpreadsheet,
   FileText,
   Layers3,
+  LayoutGrid,
   LayoutDashboard,
   PackageSearch,
   PartyPopper,
   Printer,
+  PenTool,
   Settings2,
   ShieldAlert,
   Sparkles,
@@ -42,6 +44,8 @@ export type ModuleId =
   | "assistant"
   | "labels"
   | "batch"
+  | "sheet"
+  | "studio"
   | "approvals"
   | "governance"
   | "archive"
@@ -204,6 +208,22 @@ export const MODULES: Record<ModuleId, ModuleMeta> = {
     icon: Tag,
     accelerator: "Ctrl+8",
   },
+  sheet: {
+    id: "sheet",
+    label: "A4 label sheet",
+    title: "A4 label sheet",
+    description:
+      "Print six beautiful shelf labels on one A4 page. Upload product names, PLU numbers and prices from CSV or TXT, then print on any A4 printer.",
+    icon: LayoutGrid,
+  },
+  studio: {
+    id: "studio",
+    label: "Label studio",
+    title: "Label studio",
+    description:
+      "Build free-form shelf label templates: place text, boxes, lines and the logo, then save them and print them from the A4 label sheet.",
+    icon: PenTool,
+  },
   batch: {
     id: "batch",
     label: "Batch print",
@@ -252,7 +272,7 @@ export const NAV: NavGroup[] = [
   { group: "Workspace", items: [MODULES.overview, MODULES.catalogue, MODULES.pdf, MODULES.image] },
   { group: "Inventory", items: [MODULES.negative, MODULES.audit, MODULES.fixer, MODULES.images, MODULES.templates, MODULES.layouts] },
   { group: "Intelligence", items: [MODULES.assistant, MODULES.repricer, MODULES.risk, MODULES.orders, MODULES.promotions, MODULES.reports] },
-  { group: "Printing", items: [MODULES.labels, MODULES.batch] },
+  { group: "Printing", items: [MODULES.labels, MODULES.batch, MODULES.sheet, MODULES.studio] },
   { group: "System", items: [MODULES.approvals, MODULES.governance, MODULES.archive, MODULES.settings] },
 ];
 
