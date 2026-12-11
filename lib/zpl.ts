@@ -290,8 +290,74 @@ function fieldData(value: string) {
   return `^FH_^FD${escaped}^FS`;
 }
 
-function barcodeCommand(element: BarcodeElement) {
-  const { rotation, height, moduleWidth, humanReadable } = element;
+/** Quiet zones the scanner needs, in modules at module width 1. */
+const QUIET_MODULES = 20;
+
+/**
+ * Modules one symbol needs at module width 1, or null for 2D codes.
+ * The count follows the symbology rules: optional quiet zones included.
+ */
+export function barcodeModules(symbology: BarcodeSymbology, data: string): number | null {
+  const clean = data.trim();
+  switch (symbology) {
+    case "ean13":
+    case "upca":
+      return 95 + QUIET_MODULES;
+    case "code39":
+      // Nine elements per character plus the start and stop characters.
+      return (Math.max(1, clean.length) + 2) * 16 + QUIET_MODULES;
+    case "i2of5": {
+      // Start (4), one 18-module block per digit pair, stop (5).
+      const digits = Math.max(2, clean.replace(/\D/g, "").length);
+      return 9 + 9 * digits + QUIET_MODULES;
+    }
+    case "code128":
+    default:
+      // Start, data, check (11 each) and stop (13).
+      return 11 * (Math.max(1, clean.length) + 2) + 13 + QUIET_MODULES;
+  }
+}
+
+export type BarcodeFit = {
+  /** Module width the printer gets, 1–10. */
+  moduleWidth: number;
+  /** Modules in the symbol at module width 1, or null for 2D codes. */
+  modules: number | null;
+  /** Dots the symbol takes at the chosen module width. */
+  dots: number;
+  /** Dots the label leaves between the origin and the edge. */
+  limit: number;
+  /** False when even a 1-dot module is too wide for the space. */
+  fits: boolean;
+};
+
+/**
+ * Space a barcode may use. Bars run along the label width, or along the label
+ * height when the element is turned by 90 degrees.
+ */
+export function barcodeLimit(element: BarcodeElement, widthDots: number, heightDots: number) {
+  const turned = element.rotation === "R" || element.rotation === "B";
+  const run = turned ? heightDots : widthDots;
+  const origin = turned ? element.y : element.x;
+  return Math.max(0, Math.round(run - origin) - 4);
+}
+
+/**
+ * Pick the largest module width that keeps the symbol inside the space left on
+ * the label, so a long barcode shrinks instead of printing off the label.
+ */
+export function barcodeFit(element: BarcodeElement, widthDots: number, heightDots: number): BarcodeFit {
+  const modules = barcodeModules(element.symbology, element.data);
+  const limit = barcodeLimit(element, widthDots, heightDots);
+  const wanted = Math.max(1, Math.round(element.moduleWidth) || 1);
+  if (modules === null) return { moduleWidth: wanted, modules, dots: 0, limit, fits: true };
+  const room = Math.floor(limit / modules);
+  const moduleWidth = Math.max(1, Math.min(wanted, room || 1, 10));
+  return { moduleWidth, modules, dots: modules * moduleWidth, limit, fits: modules * moduleWidth <= limit };
+}
+
+function barcodeCommand(element: BarcodeElement, moduleWidth: number) {
+  const { rotation, height, humanReadable } = element;
   const hr = humanReadable ? "Y" : "N";
   const by = `^BY${moduleWidth},3,${height}`;
   switch (element.symbology) {
@@ -312,7 +378,7 @@ function barcodeCommand(element: BarcodeElement) {
   }
 }
 
-function elementZpl(element: LabelElement, index: number) {
+function elementZpl(element: LabelElement, index: number, dims: Dims) {
   const origin = `^FO${Math.round(element.x)},${Math.round(element.y)}`;
   switch (element.type) {
     case "text": {
@@ -325,7 +391,7 @@ function elementZpl(element: LabelElement, index: number) {
       return `${origin}^FX ${index + 1} text^FS${origin}${block}^A${element.font}${element.rotation},${element.height},${width}${reverse}${fieldData(element.text)}`;
     }
     case "barcode":
-      return `${origin}^FX ${index + 1} barcode^FS${origin}${barcodeCommand(element)}${fieldData(element.data)}`;
+      return `${origin}^FX ${index + 1} barcode^FS${origin}${barcodeCommand(element, barcodeFit(element, dims.width, dims.height).moduleWidth)}${fieldData(element.data)}`;
     case "qr":
       return `${origin}^FX ${index + 1} qr^FS${origin}^BQ${element.rotation},2,${element.magnification},${element.errorCorrection}${fieldData(`${element.errorCorrection}A,${element.data}`)}`;
     case "box":
@@ -358,7 +424,8 @@ export function buildZpl(design: LabelDesign): string {
     `^MN${settings.mediaTracking}`,
     `^PQ${settings.copies},0,1,N`,
   ];
-  for (const [index, element] of elements.entries()) lines.push(elementZpl(element, index));
+  const dims = { width: widthDots, height: heightDots };
+  for (const [index, element] of elements.entries()) lines.push(elementZpl(element, index, dims));
   lines.push("^XZ");
   return lines.join("\n");
 }

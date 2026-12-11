@@ -177,7 +177,7 @@ export default function SettingsWorkspace() {
         {busy && storage.length === 0 ? (
           <TableSkeleton rows={5} columns={5} />
         ) : storage.length === 0 ? (
-          <EmptyState>Storage information is unavailable. Confirm MongoDB environment variables.</EmptyState>
+          <EmptyState>Storage information is unavailable. Connect a database in the Database page.</EmptyState>
         ) : (
           <ScrollArea className="rounded-lg border border-border">
             <Table>

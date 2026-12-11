@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, Plus, TriangleAlert } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -21,6 +21,71 @@ export type ParsedTable = {
 /** Lets any screen jump to another module without prop drilling. */
 export function openModule(id: string) {
   if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("stk:open-module", { detail: id }));
+}
+
+let manualEntryPending = false;
+
+/** Opens the item master and asks it to show the manual entry form. */
+export function openManualEntry() {
+  if (typeof window === "undefined") return;
+  manualEntryPending = true;
+  openModule("catalogue");
+  window.dispatchEvent(new CustomEvent("stk:manual-entry"));
+}
+
+/** The item master calls this when it mounts or when it gets the event. */
+export function consumeManualEntry(): boolean {
+  if (!manualEntryPending) return false;
+  manualEntryPending = false;
+  return true;
+}
+
+/** Red warning: the workspace has no items, so no value on screen is real. */
+export function NoDataNotice({ compact = false }: { compact?: boolean }) {
+  return (
+    <div
+      role="alert"
+      className={cn(
+        "flex flex-wrap items-center gap-x-3 gap-y-2 border border-destructive/40 bg-destructive/5",
+        compact ? "rounded-md px-3 py-2" : "rounded-lg px-4 py-3",
+      )}
+    >
+      <TriangleAlert className={cn("shrink-0 text-destructive", compact ? "size-3.5" : "size-4")} />
+      <p className={cn("min-w-0 flex-1 text-destructive", compact ? "text-xs" : "text-sm")}>
+        <span className="font-semibold">No data.</span> The app shows no values until you enter items by hand.
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" className="h-7 gap-1 px-2 text-xs" onClick={openManualEntry}>
+          <Plus className="size-3.5" />
+          Enter item by hand
+        </Button>
+        <Button variant="outline" size="sm" className="h-7 px-2 text-xs" onClick={() => openModule("catalogue")}>
+          Open item master
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** Normal empty state for a screen that reads the item master. */
+export function NoDataEmpty({ what = "items" }: { what?: string }) {
+  return (
+    <div className="rounded-lg border border-dashed border-border bg-muted/30 px-4 py-8 text-center">
+      <p className="text-sm font-medium">No data yet</p>
+      <p className="mx-auto mt-1 max-w-md text-xs leading-relaxed text-muted-foreground">
+        This screen shows no values until {what} exist in the item master. The app does not use sample values.
+      </p>
+      <div className="mt-3 flex flex-wrap justify-center gap-2">
+        <Button size="sm" onClick={openManualEntry}>
+          <Plus />
+          Enter item by hand
+        </Button>
+        <Button variant="outline" size="sm" onClick={() => openModule("catalogue")}>
+          Open item master
+        </Button>
+      </div>
+    </div>
+  );
 }
 
 export function usePaged<T>(rows: T[], size = 25) {

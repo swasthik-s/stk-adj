@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlignCenter,
   AlignLeft,
@@ -13,6 +13,7 @@ import {
   Plus,
   Save,
   Square,
+  Tag,
   Trash2,
   Type,
   Upload,
@@ -24,17 +25,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { prepareImageFile } from "@/lib/label-image";
-import {
-  EMPTY_TEMPLATES,
-  TEMPLATE_SIZES,
-  TEMPLATE_TOKENS,
-  newTemplateElement,
-  saveTemplates,
-  starterTemplate,
-  subscribeTemplates,
-  templateSnapshot,
-} from "@/lib/label-template";
-import type { LabelTemplate, TemplateElement } from "@/lib/label-template";
+import { TEMPLATE_SIZES, TEMPLATE_TOKENS, elementId, newTemplateElement } from "@/lib/label-template";
+import type { LabelTemplate, TemplateElement, TemplateElementKind, TemplateRow } from "@/lib/label-template";
 import { cn } from "@/lib/utils";
 
 const SAMPLE_ROW = { name: "CASHEW NUTS W320", plu: "5421", price: "49.90/KG", origin: "India" };
@@ -53,6 +45,145 @@ function round(value: number) {
 function clamp(value: number, min: number, max: number) {
   return Math.min(max, Math.max(min, value));
 }
+
+/** Distance in mm at which an edge jumps to a guide line. */
+const SNAP_MM = 1.4;
+
+/**
+ * Find the closest guide for one axis. It tests the start, the middle and the
+ * end of the element against the canvas and the other elements.
+ */
+function snapAxis(value: number, size: number, targets: number[], limit: number) {
+  let best: { value: number; guide: number; distance: number } | null = null;
+  const edges = [
+    { position: value, offset: 0 },
+    { position: value + size / 2, offset: size / 2 },
+    { position: value + size, offset: size },
+  ];
+  for (const edge of edges) {
+    for (const target of targets) {
+      const distance = Math.abs(edge.position - target);
+      if (distance <= SNAP_MM && (!best || distance < best.distance)) {
+        best = { value: clamp(target - edge.offset, 0, limit), guide: target, distance };
+      }
+    }
+  }
+  if (!best) return { value: clamp(value, 0, limit), guide: null };
+  return { value: round(best.value), guide: round(best.guide) };
+}
+
+type ToolContext = { s: number; W: number; H: number };
+
+type ToolDef = {
+  id: string;
+  label: string;
+  group: "Text" | "Shape" | "Image";
+  icon: React.ComponentType<{ className?: string }>;
+  kind: TemplateElementKind;
+  style: (context: ToolContext) => Partial<TemplateElement>;
+};
+
+/** Every tool makes one element. The size scale follows the label width. */
+const TOOL_DEFS: ToolDef[] = [
+  {
+    id: "heading",
+    label: "Heading",
+    group: "Text",
+    icon: Type,
+    kind: "text",
+    style: ({ s, W }) => ({ text: "{name}", fontSize: 20 * s, bold: true, uppercase: true, w: W * 0.84, h: 12 * s }),
+  },
+  {
+    id: "body",
+    label: "Body text",
+    group: "Text",
+    icon: Type,
+    kind: "text",
+    style: ({ s, W }) => ({ text: "{name}", fontSize: 11 * s, bold: false, uppercase: false, w: W * 0.84, h: 8 * s }),
+  },
+  {
+    id: "caption",
+    label: "Caption",
+    group: "Text",
+    icon: Type,
+    kind: "text",
+    style: ({ s, W }) => ({ text: "Fresh produce", fontSize: 6 * s, uppercase: true, w: W * 0.84, h: 4 * s }),
+  },
+  {
+    id: "price",
+    label: "Price",
+    group: "Text",
+    icon: Tag,
+    kind: "text",
+    style: ({ s, W }) => ({ text: "{price}", fontSize: 24 * s, bold: true, align: "center", w: W * 0.84, h: 15 * s }),
+  },
+  {
+    id: "plu",
+    label: "PLU",
+    group: "Text",
+    icon: Type,
+    kind: "text",
+    style: ({ s, W }) => ({ text: "{plu}", fontSize: 10 * s, bold: true, w: W * 0.3, h: 7 * s }),
+  },
+  {
+    id: "origin",
+    label: "Origin",
+    group: "Text",
+    icon: Type,
+    kind: "text",
+    style: ({ s, W }) => ({ text: "{origin}", fontSize: 8 * s, w: W * 0.5, h: 5 * s }),
+  },
+  {
+    id: "brand",
+    label: "Brand",
+    group: "Text",
+    icon: Type,
+    kind: "text",
+    style: ({ s, W }) => ({
+      text: "{brand}",
+      fontSize: 14 * s,
+      bold: true,
+      uppercase: true,
+      align: "center",
+      w: W * 0.84,
+      h: 9 * s,
+    }),
+  },
+  { id: "box", label: "Box", group: "Shape", icon: Square, kind: "box", style: () => ({}) },
+  {
+    id: "rounded",
+    label: "Rounded",
+    group: "Shape",
+    icon: Square,
+    kind: "box",
+    style: ({ W, H }) => ({ w: W * 0.6, h: H * 0.2, borderWidth: 0.6, radius: 4, background: "transparent" }),
+  },
+  {
+    id: "bar",
+    label: "Colour bar",
+    group: "Shape",
+    icon: Square,
+    kind: "box",
+    style: ({ W }) => ({ w: W * 0.84, h: 5, borderWidth: 0, radius: 0, background: "#0b6b3a" }),
+  },
+  {
+    id: "divider",
+    label: "Divider",
+    group: "Shape",
+    icon: Minus,
+    kind: "box",
+    style: ({ W }) => ({ w: W * 0.84, h: 0.4, borderWidth: 0, radius: 0, background: "#111111" }),
+  },
+  {
+    id: "vrule",
+    label: "Vert. rule",
+    group: "Shape",
+    icon: Minus,
+    kind: "box",
+    style: ({ H }) => ({ w: 0.5, h: H * 0.5, borderWidth: 0, radius: 0, background: "#111111" }),
+  },
+  { id: "logo", label: "Logo / image", group: "Image", icon: Upload, kind: "logo", style: () => ({}) },
+];
 
 function elementName(element: TemplateElement) {
   if (element.kind === "logo") return "Logo";
@@ -128,17 +259,50 @@ function NumberField({
   );
 }
 
-export default function LabelStudioWorkspace() {
-  const templates = useSyncExternalStore(subscribeTemplates, templateSnapshot, () => EMPTY_TEMPLATES);
-  const [activeId, setActiveId] = useState("");
-  const [draft, setDraft] = useState<LabelTemplate>(() => starterTemplate("9up"));
+/**
+ * Free-form label editor. The parent owns the template, so the same canvas
+ * works in the Studio tab of the Labels page.
+ */
+export default function LabelTemplateEditor({
+  draft,
+  savedId,
+  templates,
+  dirty,
+  row = SAMPLE_ROW,
+  brand = SAMPLE_BRAND,
+  onUpdate,
+  onLoadSaved,
+  onSave,
+  onNew,
+  onDuplicate,
+  onDeleteSaved,
+}: {
+  draft: LabelTemplate;
+  /** Id of the saved template, or "" when the canvas is not saved. */
+  savedId: string;
+  templates: LabelTemplate[];
+  dirty: boolean;
+  /** Preview data shown on the canvas. */
+  row?: TemplateRow;
+  brand?: string;
+  /** Change the template. Updaters keep drag and keys free of stale state. */
+  onUpdate: (updater: (template: LabelTemplate) => LabelTemplate) => void;
+  onLoadSaved: (id: string) => void;
+  onSave: () => void;
+  onNew: (sizeId: string) => void;
+  onDuplicate: () => void;
+  onDeleteSaved: () => void;
+}) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [zoom, setZoom] = useState(0.8);
-  const [newSize, setNewSize] = useState<string>("9up");
-  const [dirty, setDirty] = useState(false);
+  const [newSize, setNewSize] = useState<string>("6up");
+  const [snapEnabled, setSnapEnabled] = useState(true);
+  const [showGuides, setShowGuides] = useState(true);
+  const [guides, setGuides] = useState<{ x: number | null; y: number | null } | null>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<HTMLDivElement>(null);
   const logoRef = useRef<HTMLInputElement>(null);
+  const clipboardRef = useRef<TemplateElement | null>(null);
   const dragRef = useRef<{
     id: string;
     mode: "move" | "resize";
@@ -154,21 +318,19 @@ export default function LabelStudioWorkspace() {
   const mmPx = (96 / 25.4) * zoom;
 
   function patchDraft(patch: Partial<LabelTemplate>) {
-    setDraft((current) => ({ ...current, ...patch }));
-    setDirty(true);
+    onUpdate((current) => ({ ...current, ...patch }));
   }
 
   function patchElement(id: string, patch: Partial<TemplateElement>) {
-    setDraft((current) => ({
+    onUpdate((current) => ({
       ...current,
       elements: current.elements.map((element) => (element.id === id ? { ...element, ...patch } : element)),
     }));
-    setDirty(true);
   }
 
   /** Change the canvas size and keep every element inside it. */
   function setCanvasSize(patch: { width?: number; height?: number }) {
-    setDraft((current) => {
+    onUpdate((current) => {
       const width = clamp(round(patch.width ?? current.width), MIN_W, MAX_W);
       const height = clamp(round(patch.height ?? current.height), MIN_H, MAX_H);
       const elements = current.elements.map((element) => {
@@ -184,7 +346,6 @@ export default function LabelStudioWorkspace() {
       });
       return { ...current, width, height, elements };
     });
-    setDirty(true);
   }
 
   /** Shrink (or grow) the canvas to the edge of the design plus a small margin. */
@@ -196,25 +357,72 @@ export default function LabelStudioWorkspace() {
     setCanvasSize({ width: right + margin, height: bottom + margin });
   }
 
-  function addElement(kind: "text" | "box" | "line" | "logo") {
-    const base = newTemplateElement(kind === "line" ? "box" : kind, draft.width, draft.height);
-    const element =
-      kind === "line"
-        ? { ...base, y: round(draft.height / 2), w: Math.round(draft.width * 0.8), h: 0.6, background: "#111111" }
-        : base;
-    setDraft((current) => ({ ...current, elements: [...current.elements, element] }));
+  /** Add one element from a palette tool. Each click moves it down a little. */
+  function addTool(tool: ToolDef) {
+    const s = Math.max(0.5, Math.min(draft.width / 97, 1.6));
+    const base = newTemplateElement(tool.kind, draft.width, draft.height);
+    const styled = { ...base, ...tool.style({ s, W: draft.width, H: draft.height }) };
+    const step = (draft.elements.length % 7) * 2;
+    const element: TemplateElement = {
+      ...styled,
+      id: elementId(),
+      x: clamp(round(base.x + step), 0, Math.max(0, draft.width - styled.w)),
+      y: clamp(round(base.y + step), 0, Math.max(0, draft.height - styled.h)),
+    };
+    onUpdate((current) => ({ ...current, elements: [...current.elements, element] }));
     setSelectedId(element.id);
-    setDirty(true);
+  }
+
+  /** Copy an element and place the copy 2 mm lower and to the right. */
+  function duplicateElement(source: TemplateElement) {
+    const clone: TemplateElement = {
+      ...source,
+      id: elementId(),
+      x: clamp(round(source.x + 2), 0, Math.max(0, draft.width - source.w)),
+      y: clamp(round(source.y + 2), 0, Math.max(0, draft.height - source.h)),
+    };
+    onUpdate((current) => ({ ...current, elements: [...current.elements, clone] }));
+    setSelectedId(clone.id);
+  }
+
+  function duplicateSelected() {
+    if (selected) duplicateElement(selected);
+  }
+
+  function pasteElement() {
+    if (clipboardRef.current) duplicateElement(clipboardRef.current);
+  }
+
+  function cycleSelection(direction: number) {
+    const list = draft.elements;
+    if (list.length === 0) {
+      setSelectedId(null);
+      return;
+    }
+    const index = selectedId ? list.findIndex((element) => element.id === selectedId) : -1;
+    if (index < 0) {
+      setSelectedId(list[direction > 0 ? 0 : list.length - 1].id);
+      return;
+    }
+    setSelectedId(list[(index + direction + list.length) % list.length].id);
+  }
+
+  /** Move the selected element to the start, the middle or the end of the label. */
+  function alignSelected(axis: "x" | "y", mode: "start" | "center" | "end") {
+    if (!selected) return;
+    const total = axis === "x" ? draft.width : draft.height;
+    const size = axis === "x" ? selected.w : selected.h;
+    const position = mode === "start" ? 0 : mode === "end" ? total - size : (total - size) / 2;
+    patchElement(selected.id, axis === "x" ? { x: round(position) } : { y: round(position) });
   }
 
   function removeElement(id: string) {
-    setDraft((current) => ({ ...current, elements: current.elements.filter((element) => element.id !== id) }));
+    onUpdate((current) => ({ ...current, elements: current.elements.filter((element) => element.id !== id) }));
     setSelectedId(null);
-    setDirty(true);
   }
 
   function moveLayer(id: string, direction: number) {
-    setDraft((current) => {
+    onUpdate((current) => {
       const index = current.elements.findIndex((element) => element.id === id);
       const target = index + direction;
       if (index < 0 || target < 0 || target >= current.elements.length) return current;
@@ -222,62 +430,6 @@ export default function LabelStudioWorkspace() {
       [elements[index], elements[target]] = [elements[target], elements[index]];
       return { ...current, elements };
     });
-    setDirty(true);
-  }
-
-  function save() {
-    const name = draft.name.trim() || "Untitled template";
-    const next: LabelTemplate = { ...draft, name, updatedAt: Date.now() };
-    const list = templates.some((template) => template.id === next.id)
-      ? templates.map((template) => (template.id === next.id ? next : template))
-      : [...templates, next];
-    try {
-      saveTemplates(list);
-    } catch {
-      toast.error("Template could not be saved", {
-        description: "Browser storage is full. Remove a logo or an old template.",
-      });
-      return;
-    }
-    setDraft(next);
-    setActiveId(next.id);
-    setDirty(false);
-    toast.success("Template saved", { description: `${name} · ${next.width} × ${next.height} mm` });
-  }
-
-  function startNew() {
-    const fresh = starterTemplate(newSize);
-    setDraft(fresh);
-    setActiveId("");
-    setSelectedId(null);
-    setDirty(false);
-  }
-
-  function duplicate() {
-    const copy: LabelTemplate = {
-      ...structuredClone(draft),
-      id: `tpl_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
-      name: `${draft.name.trim() || "Template"} copy`,
-      updatedAt: Date.now(),
-    };
-    setDraft(copy);
-    setActiveId("");
-    setSelectedId(null);
-    setDirty(true);
-  }
-
-  function removeSaved() {
-    if (!activeId) return;
-    const list = templates.filter((template) => template.id !== activeId);
-    try {
-      saveTemplates(list);
-    } catch {
-      toast.error("The saved list could not be changed");
-      return;
-    }
-    setActiveId("");
-    setDirty(true);
-    toast.success("Saved template deleted", { description: "The canvas copy stays, so you can save it again." });
   }
 
   function fitView() {
@@ -291,6 +443,7 @@ export default function LabelStudioWorkspace() {
     event.preventDefault();
     event.stopPropagation();
     setSelectedId(element.id);
+    setGuides(null);
     dragRef.current = {
       id: element.id,
       mode,
@@ -313,29 +466,54 @@ export default function LabelStudioWorkspace() {
     const dx = (event.clientX - drag.startX) / scale;
     const dy = (event.clientY - drag.startY) / scale;
 
-    setDraft((current) => {
-      const elements = current.elements.map((element) => {
-        if (element.id !== drag.id) return element;
-        if (drag.mode === "resize") {
-          return {
-            ...element,
-            w: clamp(round(drag.w + dx), 2, current.width - element.x),
-            h: clamp(round(drag.h + dy), 2, current.height - element.y),
-          };
-        }
-        const x = clamp(round(drag.x + dx), 0, current.width - element.w);
-        const y = clamp(round(drag.y + dy), 0, current.height - element.h);
-        const snappedX = Math.abs(x + element.w / 2 - current.width / 2) < 1.2 ? round((current.width - element.w) / 2) : x;
-        const snappedY = Math.abs(y + element.h / 2 - current.height / 2) < 1.2 ? round((current.height - element.h) / 2) : y;
-        return { ...element, x: snappedX, y: snappedY };
-      });
-      return { ...current, elements };
-    });
-    setDirty(true);
+    if (drag.mode === "resize") {
+      setGuides(null);
+      onUpdate((current) => ({
+        ...current,
+        elements: current.elements.map((element) =>
+          element.id !== drag.id
+            ? element
+            : {
+                ...element,
+                w: clamp(round(drag.w + dx), 2, current.width - element.x),
+                h: clamp(round(drag.h + dy), 2, current.height - element.y),
+              },
+        ),
+      }));
+      return;
+    }
+
+    // Guide lines: the two label edges, the centre lines, and the edges of the other elements.
+    const others = draft.elements.filter((element) => element.id !== drag.id);
+    const targetX = [0, draft.width / 2, draft.width, ...others.flatMap((e) => [e.x, e.x + e.w / 2, e.x + e.w])];
+    const targetY = [0, draft.height / 2, draft.height, ...others.flatMap((e) => [e.y, e.y + e.h / 2, e.y + e.h])];
+    const limitX = Math.max(0, draft.width - drag.w);
+    const limitY = Math.max(0, draft.height - drag.h);
+
+    let x = clamp(round(drag.x + dx), 0, limitX);
+    let y = clamp(round(drag.y + dy), 0, limitY);
+    let guideX: number | null = null;
+    let guideY: number | null = null;
+
+    if (snapEnabled) {
+      const snappedX = snapAxis(x, drag.w, targetX, limitX);
+      const snappedY = snapAxis(y, drag.h, targetY, limitY);
+      x = snappedX.value;
+      y = snappedY.value;
+      guideX = snappedX.guide;
+      guideY = snappedY.guide;
+    }
+    setGuides(guideX !== null || guideY !== null ? { x: guideX, y: guideY } : null);
+
+    onUpdate((current) => ({
+      ...current,
+      elements: current.elements.map((element) => (element.id === drag.id ? { ...element, x, y } : element)),
+    }));
   }
 
   function endDrag() {
     dragRef.current = null;
+    setGuides(null);
     window.removeEventListener("pointermove", onDrag);
     window.removeEventListener("pointerup", endDrag);
   }
@@ -347,9 +525,8 @@ export default function LabelStudioWorkspace() {
         patchElement(selected.id, { src: prepared.src });
       } else {
         const element = { ...newTemplateElement("logo", draft.width, draft.height), src: prepared.src };
-        setDraft((current) => ({ ...current, elements: [...current.elements, element] }));
+        onUpdate((current) => ({ ...current, elements: [...current.elements, element] }));
         setSelectedId(element.id);
-        setDirty(true);
       }
       toast.success("Logo added", { description: prepared.name });
     } catch (error) {
@@ -361,27 +538,108 @@ export default function LabelStudioWorkspace() {
     function handleKey(event: KeyboardEvent) {
       const target = event.target as HTMLElement;
       if (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT") return;
+      if (target.isContentEditable) return;
+      const mod = event.ctrlKey || event.metaKey;
+      const key = event.key;
+      const lower = key.toLowerCase();
+
+      if (mod && lower === "s") {
+        event.preventDefault();
+        onSave();
+        return;
+      }
+      if (mod && lower === "d" && selected) {
+        event.preventDefault();
+        duplicateSelected();
+        return;
+      }
+      if (mod && lower === "c" && selected) {
+        event.preventDefault();
+        clipboardRef.current = { ...selected };
+        return;
+      }
+      if (mod && lower === "v" && !event.shiftKey && clipboardRef.current) {
+        event.preventDefault();
+        pasteElement();
+        return;
+      }
+      if (mod && event.shiftKey && lower === "h" && selected) {
+        event.preventDefault();
+        alignSelected("x", "center");
+        return;
+      }
+      if (mod && event.shiftKey && lower === "v" && selected) {
+        event.preventDefault();
+        alignSelected("y", "center");
+        return;
+      }
+      if (key === "Escape") {
+        setSelectedId(null);
+        return;
+      }
+      if (key === "Tab") {
+        event.preventDefault();
+        cycleSelection(event.shiftKey ? -1 : 1);
+        return;
+      }
+      if (key === "0") {
+        event.preventDefault();
+        setZoom(1);
+        return;
+      }
+      if (lower === "f") {
+        event.preventDefault();
+        fitView();
+        return;
+      }
+      if (key === "+" || key === "=") {
+        event.preventDefault();
+        setZoom((value) => clamp(Math.round((value + 0.1) * 10) / 10, 0.2, 2));
+        return;
+      }
+      if (key === "-") {
+        event.preventDefault();
+        setZoom((value) => clamp(Math.round((value - 0.1) * 10) / 10, 0.2, 2));
+        return;
+      }
+      if (key === "[" && selected) {
+        event.preventDefault();
+        moveLayer(selected.id, -1);
+        return;
+      }
+      if (key === "]" && selected) {
+        event.preventDefault();
+        moveLayer(selected.id, 1);
+        return;
+      }
       if (!selected) return;
-      if (event.key === "Delete" || event.key === "Backspace") {
+      if (key === "Delete" || key === "Backspace") {
         event.preventDefault();
         removeElement(selected.id);
         return;
       }
-      const step = event.shiftKey ? 2 : 0.5;
       const moves: Record<string, [number, number]> = {
-        ArrowLeft: [-step, 0],
-        ArrowRight: [step, 0],
-        ArrowUp: [0, -step],
-        ArrowDown: [0, step],
+        ArrowLeft: [-1, 0],
+        ArrowRight: [1, 0],
+        ArrowUp: [0, -1],
+        ArrowDown: [0, 1],
       };
-      const move = moves[event.key];
-      if (move) {
-        event.preventDefault();
+      const move = moves[key];
+      if (!move) return;
+      event.preventDefault();
+      const step = event.altKey ? 0.2 : event.shiftKey ? 2 : 0.5;
+      if (mod) {
+        // Ctrl with an arrow changes the size instead of the position.
         patchElement(selected.id, {
-          x: clamp(round(selected.x + move[0]), 0, draft.width - selected.w),
-          y: clamp(round(selected.y + move[1]), 0, draft.height - selected.h),
+          w: clamp(round(selected.w + move[0] * step), 2, draft.width - selected.x),
+          h: clamp(round(selected.h + move[1] * step), 2, draft.height - selected.y),
         });
+        return;
       }
+      patchElement(selected.id, {
+        x: clamp(round(selected.x + move[0] * step), 0, draft.width - selected.w),
+        y: clamp(round(selected.y + move[1] * step), 0, draft.height - selected.h),
+      });
     }
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
@@ -416,15 +674,10 @@ export default function LabelStudioWorkspace() {
 
         <div className="ml-auto flex items-center gap-1">
           <Select
-            value={activeId || "none"}
+            value={savedId || "none"}
             onValueChange={(value) => {
               if (value === "none") return;
-              const template = templates.find((entry) => entry.id === value);
-              if (!template) return;
-              setDraft(structuredClone(template));
-              setActiveId(template.id);
-              setSelectedId(null);
-              setDirty(false);
+              onLoadSaved(value);
             }}
           >
             <SelectTrigger className="h-7 w-44 text-[11px]" aria-label="Saved templates">
@@ -453,23 +706,23 @@ export default function LabelStudioWorkspace() {
               ))}
             </SelectContent>
           </Select>
-          <Button variant="outline" size="sm" className="h-7 px-2 text-[11px]" onClick={startNew}>
+          <Button variant="outline" size="sm" className="h-7 px-2 text-[11px]" onClick={() => onNew(newSize)}>
             New
           </Button>
-          <Button variant="ghost" size="icon" className="size-7" onClick={duplicate} aria-label="Duplicate template">
+          <Button variant="ghost" size="icon" className="size-7" onClick={onDuplicate} aria-label="Duplicate template">
             <Copy className="size-3.5" />
           </Button>
           <Button
             variant="ghost"
             size="icon"
             className="size-7"
-            onClick={removeSaved}
-            disabled={!activeId}
+            onClick={onDeleteSaved}
+            disabled={!savedId}
             aria-label="Delete saved template"
           >
             <Trash2 className="size-3.5" />
           </Button>
-          <Button size="sm" className="h-7 gap-1.5 px-2 text-[11px]" onClick={save}>
+          <Button size="sm" className="h-7 gap-1.5 px-2 text-[11px]" onClick={onSave}>
             <Save className="size-3.5" />
             Save
           </Button>
@@ -504,30 +757,32 @@ export default function LabelStudioWorkspace() {
               Fit to design
             </button>
             <p className="mt-1.5 text-[10px] leading-relaxed text-muted-foreground">
-              Size is in mm. Fit removes the empty space around the design.
+              Size is in mm. Fit removes the empty space around the design. Drag an element near the middle or near
+              another element to see a pink guide.
             </p>
           </div>
 
           <div className="border-b border-border p-2">
-            <PanelTitle>Add</PanelTitle>
-            <div className="mt-1.5 grid grid-cols-2 gap-1.5">
-              {[
-                { kind: "text" as const, label: "Text", icon: Type },
-                { kind: "box" as const, label: "Box", icon: Square },
-                { kind: "line" as const, label: "Line", icon: Minus },
-                { kind: "logo" as const, label: "Logo", icon: Upload },
-              ].map((item) => (
-                <button
-                  key={item.kind}
-                  type="button"
-                  onClick={() => (item.kind === "logo" ? logoRef.current?.click() : addElement(item.kind))}
-                  className="flex items-center gap-1.5 rounded-md border border-border px-2 py-1.5 text-[11px] transition-colors hover:border-foreground/25 hover:bg-accent/60"
-                >
-                  <item.icon className="size-3.5" />
-                  {item.label}
-                </button>
-              ))}
-            </div>
+            <PanelTitle>Tools</PanelTitle>
+            {(["Text", "Shape", "Image"] as const).map((group) => (
+              <div key={group} className="mt-2">
+                <p className="mb-1 text-[9px] tracking-[0.08em] text-muted-foreground uppercase">{group}</p>
+                <div className="grid grid-cols-2 gap-1">
+                  {TOOL_DEFS.filter((tool) => tool.group === group).map((tool) => (
+                    <button
+                      key={tool.id}
+                      type="button"
+                      onClick={() => (tool.id === "logo" ? logoRef.current?.click() : addTool(tool))}
+                      title={tool.label}
+                      className="flex items-center gap-1 rounded-md border border-border px-1.5 py-1 text-[10px] transition-colors hover:border-foreground/25 hover:bg-accent/60"
+                    >
+                      <tool.icon className="size-3 shrink-0" />
+                      <span className="truncate">{tool.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))}
           </div>
 
           <div className="flex min-h-0 flex-1 flex-col">
@@ -553,15 +808,44 @@ export default function LabelStudioWorkspace() {
               ))}
             </div>
             <div className="border-t border-border p-2 text-[10px] leading-relaxed text-muted-foreground">
-              Drag on the label to move. Drag the corner square to resize. Arrow keys nudge. Delete removes.
+              Arrows move 0.5 mm · Shift 2 mm · Alt 0.2 mm · Ctrl+arrow resizes · Tab picks the next element ·
+              Ctrl+D copies · [ and ] change the layer · Ctrl+Shift+H and V centre the element.
             </div>
           </div>
         </aside>
 
         <section className="flex min-w-0 flex-1 flex-col bg-muted/40">
-          <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border bg-background px-3">
+          <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border bg-background px-3">
             <p className="text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase">Canvas</p>
-            <div className="flex items-center gap-0.5 rounded-full border border-border bg-background px-1 py-0.5">
+            <button
+              type="button"
+              onClick={() => setSnapEnabled((value) => !value)}
+              aria-pressed={snapEnabled}
+              title="Snap to the centre and to the other elements"
+              className={cn(
+                "rounded border px-1.5 py-0.5 text-[10px] transition-colors",
+                snapEnabled
+                  ? "border-foreground/40 bg-accent text-foreground"
+                  : "border-border text-muted-foreground hover:bg-accent/60",
+              )}
+            >
+              Snap
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowGuides((value) => !value)}
+              aria-pressed={showGuides}
+              title="Show the centre lines"
+              className={cn(
+                "rounded border px-1.5 py-0.5 text-[10px] transition-colors",
+                showGuides
+                  ? "border-foreground/40 bg-accent text-foreground"
+                  : "border-border text-muted-foreground hover:bg-accent/60",
+              )}
+            >
+              Centre
+            </button>
+            <div className="ml-auto flex items-center gap-0.5 rounded-full border border-border bg-background px-1 py-0.5">
               <Button
                 variant="ghost"
                 size="icon"
@@ -603,10 +887,24 @@ export default function LabelStudioWorkspace() {
                   style={{ width: `${draft.width}mm`, height: `${draft.height}mm`, transform: `scale(${zoom})` }}
                   onPointerDown={() => setSelectedId(null)}
                 >
-                  <div className="pointer-events-none absolute inset-0 z-0">
-                    <div className="absolute inset-y-0 left-1/2 w-px bg-sky-400/25" />
-                    <div className="absolute inset-x-0 top-1/2 h-px bg-sky-400/25" />
-                  </div>
+                  {showGuides ? (
+                    <div className="pointer-events-none absolute inset-0 z-0">
+                      <div className="absolute inset-y-0 left-1/2 w-px bg-sky-400/25" />
+                      <div className="absolute inset-x-0 top-1/2 h-px bg-sky-400/25" />
+                    </div>
+                  ) : null}
+                  {guides?.x != null ? (
+                    <div
+                      className="pointer-events-none absolute inset-y-0 z-30 w-px bg-fuchsia-500"
+                      style={{ left: `${guides.x}mm` }}
+                    />
+                  ) : null}
+                  {guides?.y != null ? (
+                    <div
+                      className="pointer-events-none absolute inset-x-0 z-30 h-px bg-fuchsia-500"
+                      style={{ top: `${guides.y}mm` }}
+                    />
+                  ) : null}
                   {draft.elements.map((element) => (
                     <div
                       key={element.id}
@@ -625,7 +923,7 @@ export default function LabelStudioWorkspace() {
                         outlineOffset: "1px",
                       }}
                     >
-                      <TemplateElementView element={element} row={SAMPLE_ROW} brand={SAMPLE_BRAND} bare fill />
+                      <TemplateElementView element={element} row={row} brand={brand} bare fill />
                       {selectedId === element.id ? (
                         <div
                           role="presentation"
@@ -692,7 +990,7 @@ export default function LabelStudioWorkspace() {
           <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-2.5">
             {!selected ? (
               <p className="text-[11px] leading-relaxed text-muted-foreground">
-                Select an element on the canvas or in the layer list. Add text, a box, a line or the logo.
+                Select an element on the canvas or in the layer list. Pick a tool on the left to add one.
               </p>
             ) : (
               <>
@@ -894,6 +1192,26 @@ export default function LabelStudioWorkspace() {
                     step={1}
                     onChange={(value) => patchElement(selected.id, { rotation: value })}
                   />
+                  <div className="grid grid-cols-3 gap-1 pt-0.5">
+                    {([
+                      { label: "Left", axis: "x" as const, mode: "start" as const, title: "Align the left edge" },
+                      { label: "Mid X", axis: "x" as const, mode: "center" as const, title: "Centre across the label" },
+                      { label: "Right", axis: "x" as const, mode: "end" as const, title: "Align the right edge" },
+                      { label: "Top", axis: "y" as const, mode: "start" as const, title: "Align the top edge" },
+                      { label: "Mid Y", axis: "y" as const, mode: "center" as const, title: "Centre down the label" },
+                      { label: "Bottom", axis: "y" as const, mode: "end" as const, title: "Align the bottom edge" },
+                    ]).map((item) => (
+                      <button
+                        key={item.label}
+                        type="button"
+                        title={item.title}
+                        onClick={() => alignSelected(item.axis, item.mode)}
+                        className="rounded border border-border px-1 py-0.5 text-[9px] text-muted-foreground transition-colors hover:border-foreground/30 hover:bg-accent/60 hover:text-foreground"
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </>
             )}

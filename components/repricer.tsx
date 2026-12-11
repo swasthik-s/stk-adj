@@ -4,8 +4,8 @@ import { useMemo, useState } from "react";
 import { CheckCircle2, Download, RotateCcw, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
-import { NumberCell, Pager, formatDateTime, openModule, usePaged } from "@/components/catalogue-shared";
-import { EmptyState, Field, Notice, SectionCard, StatCard } from "@/components/ui-kit";
+import { NoDataEmpty, NumberCell, Pager, formatDateTime, usePaged } from "@/components/catalogue-shared";
+import { Field, Notice, SectionCard, StatCard } from "@/components/ui-kit";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -229,11 +229,8 @@ export default function RepricerWorkspace() {
 
   if (items.length === 0) {
     return (
-      <SectionCard title="Repricer" description="Import the masterlist to price the catalogue.">
-        <EmptyState>Import a masterlist in Catalogue &amp; item master to open the Repricer.</EmptyState>
-        <Button size="sm" onClick={() => openModule("catalogue")}>
-          Open Catalogue
-        </Button>
+      <SectionCard title="Repricer" description="Prices the items in the item master.">
+        <NoDataEmpty />
       </SectionCard>
     );
   }

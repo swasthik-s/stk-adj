@@ -4,6 +4,7 @@ import { useEffect, useRef } from "react";
 import JsBarcode from "jsbarcode";
 import QRCode from "qrcode";
 
+import { barcodeFit } from "@/lib/zpl";
 import type { BarcodeElement, BarcodeSymbology, LabelDesign, LabelElement, QrElement, Rotation } from "@/lib/zpl";
 import { cn } from "@/lib/utils";
 
@@ -21,16 +22,28 @@ function rotationStyle(rotation: Rotation): React.CSSProperties {
   return { transform: `rotate(${degrees}deg)`, transformOrigin: "top left" };
 }
 
-function PreviewBarcode({ element, scale }: { element: BarcodeElement; scale: number }) {
+function PreviewBarcode({
+  element,
+  scale,
+  widthDots,
+  heightDots,
+}: {
+  element: BarcodeElement;
+  scale: number;
+  widthDots: number;
+  heightDots: number;
+}) {
   const svgRef = useRef<SVGSVGElement>(null);
   const format = JS_BARCODE_FORMATS[element.symbology];
+  // Same module width the printer gets, so the preview matches the label.
+  const moduleWidth = barcodeFit(element, widthDots, heightDots).moduleWidth;
 
   useEffect(() => {
     if (!svgRef.current || !format || !element.data) return;
     try {
       JsBarcode(svgRef.current, element.data, {
         format,
-        width: Math.max(1, Math.round(element.moduleWidth * scale)),
+        width: Math.max(1, Math.round(moduleWidth * scale)),
         height: Math.max(8, Math.round(element.height * scale)),
         displayValue: element.humanReadable,
         fontSize: Math.max(6, Math.round(12 * scale)),
@@ -42,7 +55,7 @@ function PreviewBarcode({ element, scale }: { element: BarcodeElement; scale: nu
     } catch {
       // Invalid payloads stay blank; the designer reports them.
     }
-  }, [element.data, element.height, element.humanReadable, element.moduleWidth, format, scale]);
+  }, [element.data, element.height, element.humanReadable, moduleWidth, format, scale]);
 
   if (!format) {
     return (
@@ -74,7 +87,17 @@ function PreviewQr({ element, scale }: { element: QrElement; scale: number }) {
   return <canvas ref={canvasRef} width={size} height={size} className="block" />;
 }
 
-function PreviewElement({ element, scale }: { element: LabelElement; scale: number }) {
+function PreviewElement({
+  element,
+  scale,
+  widthDots,
+  heightDots,
+}: {
+  element: LabelElement;
+  scale: number;
+  widthDots: number;
+  heightDots: number;
+}) {
   const frame: React.CSSProperties = {
     left: Math.round(element.x * scale),
     top: Math.round(element.y * scale),
@@ -107,7 +130,7 @@ function PreviewElement({ element, scale }: { element: LabelElement; scale: numb
     case "barcode":
       return (
         <div className="absolute" style={frame}>
-          <PreviewBarcode element={element} scale={scale} />
+          <PreviewBarcode element={element} scale={scale} widthDots={widthDots} heightDots={heightDots} />
         </div>
       );
     case "qr":
@@ -181,7 +204,13 @@ export function LabelPreview({
       aria-hidden
     >
       {design.elements.map((element) => (
-        <PreviewElement key={element.id} element={element} scale={scale} />
+        <PreviewElement
+          key={element.id}
+          element={element}
+          scale={scale}
+          widthDots={design.widthDots}
+          heightDots={design.heightDots}
+        />
       ))}
     </div>
   );

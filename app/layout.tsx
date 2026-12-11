@@ -5,7 +5,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
 export const metadata: Metadata = {
-  title: "STK-ADJ | Inventory Operations",
+  title: "STK-ADJ",
   description:
     "Document conversion, masterlist auditing and stock-adjustment preparation for iTrade inventory operations.",
 };

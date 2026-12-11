@@ -46,6 +46,7 @@ import {
   sampleRows,
 } from "@/lib/label-batch";
 import { DirectPrintError, isDisconnectError } from "@/lib/direct-print";
+import { readPrinterMedia } from "@/lib/printer-media";
 import { isDesktopHost, onDesktopPrintersChanged, restoreDesktopPrinter } from "@/lib/desktop-printers";
 import type { DirectPrinter } from "@/lib/direct-print";
 import type { BatchRow, ColumnMapping } from "@/lib/label-batch";
@@ -58,6 +59,7 @@ import {
   saveLabelTemplate,
 } from "@/lib/label-templates";
 import type { LabelTemplate } from "@/lib/label-templates";
+import { fitElements } from "@/lib/zpl";
 import type { LabelDesign } from "@/lib/zpl";
 import { cn } from "@/lib/utils";
 
@@ -145,7 +147,7 @@ export default function BatchPrintWorkspace() {
   const [rows, setRows] = useState<BatchRow[]>([]);
   const [selectedRowId, setSelectedRowId] = useState<string | null>(null);
   const [tab, setTab] = useState<"data" | "preview">("data");
-  const [busy, setBusy] = useState<"template" | "print" | "prn" | "copy" | null>(null);
+  const [busy, setBusy] = useState<"template" | "print" | "prn" | "copy" | "size" | null>(null);
   const [dragging, setDragging] = useState(false);
   const [importState, setImportState] = useState<ImportState | null>(null);
   const [printer, setPrinter] = useState<DirectPrinter | null>(null);
@@ -359,6 +361,55 @@ export default function BatchPrintWorkspace() {
     } finally {
       setBusy(null);
       setProgress(null);
+    }
+  }
+
+  /** Ask the printer for the loaded sticker size and fit the design to it. */
+  async function readSize() {
+    if (!printer) {
+      toast.error("Connect a printer first", { description: "The size is read from the printer over USB or serial." });
+      setPrinterOpen(true);
+      return;
+    }
+    if (!printer.isOpen()) {
+      setPrinter(null);
+      toast.error("The printer connection was lost", { description: "Connect it again, then read the size." });
+      setPrinterOpen(true);
+      return;
+    }
+
+    setBusy("size");
+    try {
+      const media = await readPrinterMedia(printer);
+      // Many printers report the full print head width (about 4 in) instead of the
+      // sticker width. Keep the design width in that case; the length is reliable.
+      const headWidth = media.widthIn >= 3.9;
+      const widthIn = headWidth ? design.widthIn : media.widthIn;
+      const widthDots = headWidth ? design.widthDots : media.widthDots;
+      const next = await hydrateDesign({
+        ...design,
+        sizeId: "custom",
+        widthIn,
+        heightIn: media.heightIn,
+        widthDots,
+        heightDots: media.labelDots,
+        settings: { ...design.settings, dpi: media.dpi },
+        elements: fitElements(
+          design.elements,
+          { width: design.widthDots, height: design.heightDots },
+          { width: widthDots, height: media.labelDots },
+        ),
+      });
+      setDesign(next);
+      toast.success("Label size read from the printer", {
+        description: headWidth
+          ? `The printer reported ${media.widthIn} in (its full head width), so the width stays ${widthIn} in. Length ${media.heightIn} in · ${media.dpi} dpi.`
+          : `${media.widthIn} × ${media.heightIn} in · ${media.dpi} dpi · ${media.widthDots} × ${media.labelDots} dots.`,
+      });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "The printer did not answer");
+    } finally {
+      setBusy(null);
     }
   }
 
@@ -800,7 +851,7 @@ export default function BatchPrintWorkspace() {
               {rows.length === 0 ? (
                 <EmptyState>
                   <p className="text-sm font-medium text-foreground">Nothing to preview</p>
-                  <p className="mt-1 text-xs">Import rows to see each label exactly as it will print.</p>
+                  <p className="mt-1 text-xs">Add rows to see each label exactly as it will print.</p>
                 </EmptyState>
               ) : (
                 <div className="grid gap-3 sm:grid-cols-2 2xl:grid-cols-3">
@@ -884,6 +935,24 @@ export default function BatchPrintWorkspace() {
                 </p>
                 <p className="text-muted-foreground">Resolution</p>
                 <p className="text-right font-mono tabular-nums">{design.settings.dpi} dpi</p>
+              </div>
+              <div className="flex items-center justify-between gap-2 border-t border-border pt-2">
+                <p className="text-[10px] leading-snug text-muted-foreground">
+                  {printer?.read
+                    ? "Read the sticker size from the printer."
+                    : "USB or serial is needed to read the size."}
+                </p>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-6 shrink-0 gap-1 px-1.5 text-[10px]"
+                  onClick={readSize}
+                  disabled={busy !== null || !printer?.read}
+                  title="Ask the printer for the loaded label width and length"
+                >
+                  {busy === "size" ? <Loader2 className="size-3 animate-spin" /> : <RefreshCw className="size-3" />}
+                  Read size
+                </Button>
               </div>
             </div>
 

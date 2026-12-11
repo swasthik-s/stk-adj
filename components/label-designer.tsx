@@ -54,6 +54,7 @@ import {
   BARCODE_SYMBOLOGIES,
   LAYER_NAMES,
   TEXT_FONTS,
+  barcodeFit,
   buildZpl,
   createElement,
   defaultDesign,
@@ -494,6 +495,8 @@ export default function LabelDesignerWorkspace() {
     (element): element is Extract<LabelElement, { type: "barcode" }> =>
       element.type === "barcode" && !isBarcodeDataValid(element.symbology, element.data),
   );
+  const barcodeFitInfo =
+    selected && selected.type === "barcode" ? barcodeFit(selected, design.widthDots, design.heightDots) : null;
 
   function updateSettings(patch: Partial<LabelDesign["settings"]>) {
     setDesign((current) => ({ ...current, settings: { ...current.settings, ...patch } }));
@@ -1126,13 +1129,26 @@ export default function LabelDesignerWorkspace() {
                         suffix="dots"
                       />
                       <NumberField
-                        label="Module (^BY)"
+                        label="Module (max)"
                         value={selected.moduleWidth}
                         onChange={(moduleWidth) => updateSelected({ moduleWidth })}
                         min={1}
                         max={10}
                       />
                     </div>
+                    {barcodeFitInfo ? (
+                      <p className="text-[10px] leading-relaxed text-muted-foreground">
+                        {barcodeFitInfo.modules === null
+                          ? "2D codes keep the module width you set."
+                          : `Auto fit: ${barcodeFitInfo.moduleWidth} dot module · ${barcodeFitInfo.dots} of ${barcodeFitInfo.limit} dots used.`}
+                      </p>
+                    ) : null}
+                    {barcodeFitInfo && !barcodeFitInfo.fits ? (
+                      <p className="text-[11px] leading-relaxed text-destructive">
+                        The bars are wider than the label space, even at 1 dot. Move the barcode nearer the left edge, use
+                        a wider label, or use a shorter code such as EAN-13.
+                      </p>
+                    ) : null}
                     <div className="flex items-center justify-between rounded-md border border-border px-2.5 py-2">
                       <Label htmlFor="human-readable" className="text-xs font-normal">
                         Interpretation line

@@ -37,12 +37,97 @@ is served by Next.js and every API route by the FastAPI service.
 | **Approvals** | Holds price changes, merges, stock corrections, bundle breaks, purchase orders and promotions until an approver applies them, and keeps the audit trail. |
 | **Administration** | Sets the role and approval rights, tunes low-margin, expiry, cover and lead-time thresholds, and backs up, restores or clears the workspace. |
 | **AI workspace** | Answers questions from a compact snapshot of the catalogue. It reads only and never writes. |
+| **Item intelligence** | Reads the Supabase product master: every barcode and unit, conversion factor, branch price, branch cost, stock per branch and the data gaps for each item. Server-side search and paging. |
+| **Stock movements** | Reads `stox_movements`: GRN, sales, sales and purchase returns, adjustments, transfers and damages, in base units, with totals by type and branch. |
+| **Reconciliation** | Computes opening + stock in − stock out, compares it with the actual closing snapshot, and saves the run. A line stays `incomplete` when a snapshot or a transaction is missing. |
+| **Exceptions** | Finds negative stock, duplicate and missing transactions, missing item mappings, wrong unit conversions, unexplained variances, sales below cost and branch disagreements. |
+| **Data quality** | Finds missing master data, invalid barcodes, missing units, invalid prices, transactions without a document reference and incomplete snapshots. |
+| **Stock reports** | Daily and historical reconciliation, item discrepancies, branch comparison, negative stock, cost anomalies and data quality, with a CSV export. |
+| **System health** | Shows Supabase sync, the last ingest run, data completeness, open findings and the last saved reconciliation. It also applies the Stox migration. |
+| **Procurement** | Keeps suppliers, raises a purchase order, records the goods receipt and the supplier invoice, then runs the three-way match between order, receipt and invoice. |
+| **Warehouse** | Keeps the physical record: bins per branch, put-away from each goods receipt line, bin counts with expected and variance, and returns to the supplier. |
+| **Finance** | Lists supplier invoices and payments, shows the open balance and writes double-entry ledger lines for every receipt, invoice and payment. |
+| **Accounting control** | Holds the chart of accounts that governs every posting, the balance of each account and the month lock that refuses a late entry. |
+| **Production** | Saves bills of materials and production orders, and records planned against produced quantity. |
+| **Assets** | Keeps the asset register and posts straight-line depreciation once per month to the ledger. |
+| **People** | Keeps the employee register and the leave register with an overlap check and a decision. |
+| **Customers** | Keeps customer records and an append-only log of notes, calls, visits, emails, meetings and complaints. |
+| **Head office** | Reads only the documents that each outlet replicated to this node, with data freshness, a late-outlet warning and conflicts by document version. |
+| **Users & access** | Creates local accounts with a salted password hash, signs in for 12 hours and gives each user one of four roles. |
 
 > Stock adjustments are **review-only**. The application prepares workbooks and TXT files; it never
 > posts movements back into iTrade.
 
-Catalogue data, category rules, approvals, the audit trail, the role and the analysis thresholds live in
-browser `localStorage` under `stk-adj.catalogue.v1`. Nothing is sent to a cloud store. Use
+The item master saves to PostgreSQL (Supabase) when a connection string is set, so every PC sees the same
+items. Paste the string on the **Database** page (Supabase: Connect, then Session pooler); it is kept on
+the PC in `~/.stk-adj/database.json`. The table is created on the first save: `items (id text primary key,
+data jsonb, updated_at timestamptz)`.
+
+### Inventory intelligence tables
+
+The Stock modules read these tables in the Supabase project. `backend/migrations/001_inventory_intelligence.sql`
+creates them; **System health → Apply Stox migration** (or `python -m backend.core.migrate`) runs it, and each
+file is applied once and recorded in `stox_migrations`. Every statement is additive, so an existing table
+and its rows are never dropped or rewritten.
+
+| Table | Written by | Purpose |
+| --- | --- | --- |
+| `stox_movements` | 2 AM ingestion agent | One row per iTrade transaction line, already in base units |
+| `stox_stock_snapshots` | 2 AM ingestion agent | Closing stock per item, branch and day |
+| `stox_branch_prices` | 2 AM ingestion agent | Branch selling price and cost |
+| `stox_ingest_runs` | 2 AM ingestion agent | One row per run: status, rows read, rows written, message |
+| `stox_reconciliation_runs` · `stox_reconciliation_lines` | STOX | Saved reconciliation results |
+| `stox_issues` | STOX | Exception and data-quality findings |
+
+### Procurement and finance tables
+
+`backend/migrations/003_erp.sql` adds the ERP tables. It is additive and is applied once by the same
+migration runner. A write needs a signed-in user after the first account exists; reads stay open on the
+local node.
+
+| Table | Purpose |
+| --- | --- |
+| `stox_suppliers` | Supplier master: code, terms, lead time |
+| `stox_purchase_orders` · `stox_po_lines` | Order header and lines, with received quantity |
+| `stox_grns` · `stox_grn_lines` | Goods receipt header and lines |
+| `stox_supplier_invoices` · `stox_invoice_lines` | Supplier invoice header and lines |
+| `stox_match_results` | One row per line: matched, variance or incomplete, with the reason |
+| `stox_payments` | Payment against a supplier invoice |
+| `stox_ledger` | Double-entry lines for a receipt, invoice or payment |
+| `stox_users` · `stox_sessions` | Local accounts and 12-hour sessions |
+| `stox_audit` | Who changed what, with the entity and its id |
+
+### Warehouse, accounting and enterprise tables
+
+`backend/migrations/004_erp_ops.sql` adds these tables with the same additive runner.
+
+| Table | Purpose |
+| --- | --- |
+| `stox_bins` | Bin code, branch and kind |
+| `stox_putaway` | Quantity of a receipt line placed in a bin |
+| `stox_stock_counts` · `stox_count_lines` | Bin count header and expected, counted and variance per item |
+| `stox_supplier_returns` · `stox_return_lines` | Return to a supplier against a receipt |
+| `stox_accounts` | Chart of accounts: code, name and kind |
+| `stox_periods` | A locked month; a posting inside it is refused |
+| `stox_employees` · `stox_leave` | Staff register and leave requests |
+| `stox_boms` · `stox_bom_lines` | Bill of materials and its components |
+| `stox_production_orders` | Planned and produced quantity per order |
+| `stox_assets` · `stox_depreciation` | Asset register and one depreciation row per asset and month |
+| `stox_customers` · `stox_crm_activities` | Customer records and the activity log |
+
+The master data stays in the existing `products`, `product_identifiers` and `outlets` tables. STOX never
+connects to iTrade and never writes to a source table, so a finding is always traceable to the table it came
+from. Verified transaction types: `GRN`, `SALES`, `SALES_RETURN`, `PURCHASE_RETURN`, `TRANSFER_IN`,
+`TRANSFER_OUT`, `ADJUSTMENT_POS`, `ADJUSTMENT_NEG`, `DAMAGE`. Any other type is reported under data quality
+and left out of the expected closing stock.
+
+Expected closing = opening + GRN + sales returns + transfer receipts + positive adjustments − sales −
+purchase returns − transfer issues − damages − negative adjustments. Variance = actual closing − expected
+closing. When the opening snapshot, the closing snapshot or the transactions for the day are missing, the
+line is marked `incomplete`, not a confirmed discrepancy.
+
+Category rules, approvals, the audit trail, the role and the analysis thresholds stay in browser
+`localStorage` under `stk-adj.catalogue.v1`, and so do the items when no database is set. Use
 **Administration → Backup** to export a snapshot and **Restore** to load one.
 
 The AI workspace uses any OpenAI-compatible endpoint. Set `OPENAI_API_KEY` for a cloud model, or run a
@@ -79,6 +164,52 @@ runs fully offline.
 | --- | --- |
 | `/api/*` | FastAPI (`backend/`) |
 | everything else | Next.js |
+
+### Distributed outlet network
+
+Every outlet and head office runs the same STOX build with its own database. Nodes
+replicate immutable, signed business events directly to authorized peers, through a
+relay when a direct link is down, and catch up from any peer that holds the history.
+Head office is another full node; it is not required for local work.
+
+| Table | Purpose |
+| --- | --- |
+| `mesh_events` | Immutable event log, unique per origin node and sequence |
+| `mesh_outbox` | One row per event and destination: `pending` → `acked` |
+| `mesh_inbox` | Accepted event ids, used for deduplication |
+| `mesh_peers` | Authorized peers, with allowed entities and event types |
+| `mesh_rejects` | Every refused envelope, with the reason |
+| `mesh_node` | This node's id, kind and name |
+
+`backend/migrations/002_mesh.sql` creates them; every statement is additive. The
+acceptance test runs four outlets, one head office and a cloud relay, each with its
+own database, and checks all fourteen specification points:
+
+```bash
+.venv/Scripts/python.exe scripts/mesh_acceptance.py
+.venv/Scripts/python.exe scripts/mesh_acceptance.py --postgres-uri-template "postgresql://user:pw@host:5432/stox_{node}"
+```
+
+### Node transport and the Node & sync screen
+
+`backend/core/mesh_http.py` carries the signed envelopes between machines. Each
+node is set up from the environment (`STOX_NODE_ID`, `STOX_NODE_DATABASE`,
+`STOX_MESH_KEY`, `STOX_PEERS`, see `.env.example`). Every peer request is signed
+and time-limited; a bad signature, an old request or an unlisted node is refused.
+
+The **Node & sync** screen (System group) shows this node, its peers, what each
+peer has acknowledged, what is still pending, data freshness, conflicts and
+refused envelopes. It sends pending events and recovers missing ones. When the
+node settings are missing it names them and sends nothing.
+
+```bash
+.venv/Scripts/python.exe scripts/mesh_http_acceptance.py
+```
+
+That run starts three separate FastAPI processes with three separate databases
+(outlet A, outlet B, relay R) and talks to them only over HTTP. Last result: 9/9.
+
+See `docs/DISTRIBUTED-ARCHITECTURE.md` for the delivery rules and the remaining gaps.
 
 ---
 
@@ -126,6 +257,7 @@ components.json           shadcn/ui configuration
 | `xlsx_template.py` | Template scanning and style-preserving fill |
 | `mongo_store.py` | MongoDB archive, settings, templates and retention |
 | `catalogue.py` | Masterlist parsing, workbook export and Open Food Facts image lookup |
+| `mesh.py` | Distributed node sync: signed event log, per-destination outbox, deduplication, peer permissions, relay and recovery |
 
 ---
 
@@ -297,6 +429,14 @@ All routes are prefixed with `/api`.
 | GET/PUT | `/settings` · `/settings/storage` · `/settings/prune` | Settings, storage and retention |
 | GET | `/archive/sessions` · `/archive/snapshots` · `/archive/runs` · `/archive/batches` | Archive listings |
 | GET/DELETE | `/archive/{collection}/{id}` · `/archive/batches/{id}/files/{name}` | Archive records and files |
+| GET | `/intel/status` · `/intel/branches` · `/intel/verified-types` | Source table state, branches, verified transaction types |
+| POST | `/intel/migrate` | Apply the Stox migrations, once each |
+| GET | `/intel/items` · `/intel/barcodes` · `/intel/items/{item_key}` | Item list, barcode explorer, one full profile |
+| GET | `/intel/movements` | Movement history, paged and filtered |
+| GET/POST | `/intel/reconciliation` · `/intel/reconciliation/run` | Preview a day, then save the run |
+| GET | `/intel/reconciliation/runs` · `/intel/reconciliation/runs/{run_id}` | Saved runs and their lines |
+| POST | `/intel/detect` | Rebuild the exception and data-quality findings |
+| GET | `/intel/issues` · `/intel/report` | Findings and the seven stock reports |
 
 Errors are returned as `{"detail": "..."}`; the frontend surfaces that message directly.
 

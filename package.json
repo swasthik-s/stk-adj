@@ -14,7 +14,8 @@
     "dev:web": "node scripts/dev.mjs web",
     "desktop": "electron .",
     "desktop:build": "node scripts/desktop-build.mjs",
-    "desktop:pack": "node scripts/desktop-build.mjs --pack",
+    "desktop:pack": "node scripts/backend-runtime.mjs && node scripts/desktop-build.mjs --pack",
+    "backend:runtime": "node scripts/backend-runtime.mjs",
     "desktop:printer": "node scripts/desktop-printer.mjs"
   },
   "dependencies": {

@@ -39,12 +39,94 @@ const EMPTY: CatalogueStore = {
 const STORAGE_KEY = "stk-adj.catalogue.v1";
 const MAX_AUDIT = 600;
 
+/** The item master saves here when a database is set. */
+const API_URL = "/api/items";
+const PUSH_DELAY_MS = 800;
+
+export type CatalogueStorage = { mode: "local" | "cloud"; detail: string };
+
+const LOCAL_ONLY: CatalogueStorage = { mode: "local", detail: "" };
+
+let cloudState: CatalogueStorage = LOCAL_ONLY;
+let dirty = false;
+let pushTimer: ReturnType<typeof setTimeout> | undefined;
+let pushing = false;
+let pushAgain = false;
+
 let state: CatalogueStore = EMPTY;
 let hydrated = false;
 const listeners = new Set<() => void>();
 
 function emit() {
   for (const listener of listeners) listener();
+}
+
+function setStorage(next: CatalogueStorage) {
+  if (cloudState.mode === next.mode && cloudState.detail === next.detail) return;
+  cloudState = next;
+  emit();
+}
+
+/** Reads the item master from the database, when one is connected. */
+async function pullCloud() {
+  try {
+    const response = await fetch(API_URL, { cache: "no-store" });
+    if (!response.ok) return;
+    const data = (await response.json()) as { database?: string; items?: Item[]; detail?: string };
+    if (data.database !== "connected" || !Array.isArray(data.items)) {
+      setStorage({ mode: "local", detail: data.detail ?? "" });
+      return;
+    }
+    // First run with an empty database: keep the items already on this PC.
+    if (data.items.length === 0 && state.items.length > 0) {
+      setStorage({ mode: "cloud", detail: "Moved the items on this PC into the database." });
+      schedulePush(0);
+      return;
+    }
+    const changed = dirty;
+    state = { ...state, items: data.items };
+    setStorage({ mode: "cloud", detail: "" });
+    emit();
+    if (changed) schedulePush(0);
+  } catch {
+    /* no service or no database: the copy on this PC is all there is */
+  }
+}
+
+function schedulePush(delay = PUSH_DELAY_MS) {
+  dirty = true;
+  if (cloudState.mode !== "cloud") return;
+  if (pushTimer) clearTimeout(pushTimer);
+  pushTimer = setTimeout(() => {
+    pushTimer = undefined;
+    void pushItems();
+  }, delay);
+}
+
+async function pushItems() {
+  if (cloudState.mode !== "cloud") return;
+  if (pushing) {
+    pushAgain = true;
+    return;
+  }
+  pushing = true;
+  try {
+    const response = await fetch(API_URL, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ items: state.items }),
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    dirty = false;
+  } catch {
+    setStorage({ mode: "local", detail: "The database did not answer. This copy stays on this PC." });
+  } finally {
+    pushing = false;
+    if (pushAgain) {
+      pushAgain = false;
+      void pushItems();
+    }
+  }
 }
 
 function persist() {
@@ -73,6 +155,9 @@ function hydrate() {
   } catch {
     /* start from an empty workspace */
   }
+  // The database wins when it has items. This is async, so the local copy
+  // shows first and the database copy replaces it when it arrives.
+  void pullCloud();
 }
 
 export function subscribeCatalogue(listener: () => void): () => void {
@@ -91,10 +176,21 @@ export function useCatalogueStore(): CatalogueStore {
   return useSyncExternalStore(subscribeCatalogue, getCatalogueState, () => EMPTY);
 }
 
+export function getCatalogueStorage(): CatalogueStorage {
+  return cloudState;
+}
+
+/** Tells a screen whether the item master saves to a database or to this PC. */
+export function useCatalogueStorage(): CatalogueStorage {
+  return useSyncExternalStore(subscribeCatalogue, getCatalogueStorage, () => LOCAL_ONLY);
+}
+
 function update(patch: Partial<CatalogueStore>) {
   state = { ...state, ...patch };
   emit();
   persist();
+  // Only a change to the items needs a write to the database.
+  if (patch.items) schedulePush();
 }
 
 function auditEntry(

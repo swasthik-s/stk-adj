@@ -80,7 +80,7 @@ function ModuleMenuItem({
 }
 
 const MENU_TRIGGER =
-  "h-7 px-2 text-[13px] font-normal text-muted-foreground hover:bg-sidebar-accent/70 hover:text-foreground data-[state=open]:bg-sidebar-accent data-[state=open]:text-foreground";
+  "h-7 gap-1.5 px-2 text-[13px] font-normal text-muted-foreground hover:bg-sidebar-accent/70 hover:text-foreground data-[state=open]:bg-sidebar-accent data-[state=open]:text-foreground";
 
 export function AppMenuBar({
   active,
@@ -116,14 +116,21 @@ export function AppMenuBar({
       </button>
 
       <nav className="hidden items-center md:flex" aria-label="Application menu">
-        {groups.map((group) => (
+        {groups.map((group) => {
+          const GroupIcon = group.icon;
+          const current = activeGroup === group.group;
+          return (
           <DropdownMenu key={group.group}>
             <DropdownMenuTrigger asChild>
               <Button
                 variant="ghost"
                 size="sm"
-                className={cn(MENU_TRIGGER, activeGroup === group.group && "text-foreground")}
+                className={cn(
+                  MENU_TRIGGER,
+                  current && "bg-sidebar-accent/60 text-foreground shadow-[inset_0_-2px_0_0_var(--primary)]",
+                )}
               >
+                <GroupIcon className="size-3.5 opacity-70" />
                 {group.group}
               </Button>
             </DropdownMenuTrigger>
@@ -146,7 +153,8 @@ export function AppMenuBar({
               ) : null}
             </DropdownMenuContent>
           </DropdownMenu>
-        ))}
+          );
+        })}
 
         <DropdownMenu>
           <DropdownMenuTrigger asChild>

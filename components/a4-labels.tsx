@@ -19,10 +19,21 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import LabelTemplateEditor from "@/components/label-template-editor";
 import { TemplateLabel } from "@/components/template-label";
+import { printDesktopDocument } from "@/lib/desktop-printers";
 import { prepareImageFile } from "@/lib/label-image";
-import { EMPTY_TEMPLATES, subscribeTemplates, templateSnapshot } from "@/lib/label-template";
-import type { LabelTemplate } from "@/lib/label-template";
+import {
+  EMPTY_TEMPLATES,
+  TEMPLATE_PRESETS,
+  presetTemplate,
+  saveTemplates,
+  starterTemplate,
+  subscribeTemplates,
+  templateId as newTemplateId,
+  templateSnapshot,
+} from "@/lib/label-template";
+import type { LabelTemplate, TemplatePresetId } from "@/lib/label-template";
 import {
   DEFAULT_SHEET_SETTINGS,
   MAX_SHEET_LABELS,
@@ -350,11 +361,14 @@ export default function A4LabelSheetWorkspace() {
   const [brand, setBrand] = useState("AL MADINA");
   const [rows, setRows] = useState<SheetRow[]>([]);
   const [settings, setSettings] = useState<SheetSettings>(DEFAULT_SHEET_SETTINGS);
-  const [tab, setTab] = useState<"preview" | "rows">("preview");
+  const [tab, setTab] = useState<"studio" | "print" | "rows">("print");
   const [zoom, setZoom] = useState(PREVIEW_SCALE);
   const [panning, setPanning] = useState(false);
   const templates = useSyncExternalStore(subscribeTemplates, templateSnapshot, () => EMPTY_TEMPLATES);
   const [templateId, setTemplateId] = useState("");
+  const [designDraft, setDesignDraft] = useState<LabelTemplate | null>(null);
+  const [designDirty, setDesignDirty] = useState(false);
+  const [presetPick, setPresetPick] = useState("");
   const [dragging, setDragging] = useState(false);
   const [importState, setImportState] = useState<ImportState | null>(null);
   const mounted = useMounted();
@@ -375,6 +389,8 @@ export default function A4LabelSheetWorkspace() {
     [pages, copies],
   );
   const activeTemplate = templates.find((entry) => entry.id === templateId) ?? null;
+  /** The edited design wins over a saved template that was picked but not opened. */
+  const sheetTemplate = designDraft ?? activeTemplate;
 
   const previewPages = labels.length > 0 ? pages : samplePages;
   const totalLabels = labels.length;
@@ -441,6 +457,125 @@ export default function A4LabelSheetWorkspace() {
     setSettings((current) => ({ ...current, ...patch }));
   }
 
+  /** Scale a design so its content fills one label cell of the sheet. */
+  function matchCell(template: LabelTemplate): LabelTemplate {
+    if (template.width === geometry.labelWidth && template.height === geometry.labelHeight) return template;
+    const sx = geometry.labelWidth / template.width;
+    const sy = geometry.labelHeight / template.height;
+    const unit = Math.min(sx, sy);
+    const scale = (value: number, factor: number) => Math.round(value * factor * 10) / 10;
+    return {
+      ...template,
+      width: geometry.labelWidth,
+      height: geometry.labelHeight,
+      elements: template.elements.map((element) => ({
+        ...element,
+        x: scale(element.x, sx),
+        y: scale(element.y, sy),
+        w: scale(element.w, sx),
+        h: scale(element.h, sy),
+        fontSize: scale(element.fontSize, unit),
+        borderWidth: scale(element.borderWidth, unit),
+        radius: scale(element.radius, unit),
+      })),
+    };
+  }
+
+  /** Open the Design tab with a canvas the size of one sheet label. */
+  function openDesign() {
+    setTab("studio");
+    if (designDraft) return;
+    const base = activeTemplate
+      ? structuredClone(activeTemplate)
+      : presetTemplate(
+          geometry.layout.columns >= 3 ? "roastery" : "vegetable",
+          geometry.labelWidth,
+          geometry.labelHeight,
+        );
+    setDesignDraft(matchCell(base));
+    setDesignDirty(false);
+  }
+
+  function updateDesign(updater: (template: LabelTemplate) => LabelTemplate) {
+    setDesignDraft((current) => (current ? updater(current) : current));
+    setDesignDirty(true);
+  }
+
+  function saveDesign() {
+    if (!designDraft) return;
+    const name = designDraft.name.trim() || "A4 label";
+    const next: LabelTemplate = { ...designDraft, name, updatedAt: Date.now() };
+    const list = templates.some((entry) => entry.id === next.id)
+      ? templates.map((entry) => (entry.id === next.id ? next : entry))
+      : [...templates, next];
+    try {
+      saveTemplates(list);
+    } catch {
+      toast.error("Template could not be saved", {
+        description: "Browser storage is full. Remove a logo or an old template.",
+      });
+      return;
+    }
+    setDesignDraft(next);
+    setTemplateId(next.id);
+    setDesignDirty(false);
+    toast.success("Template saved for the sheet", {
+      description: `${name} · ${next.width} × ${next.height} mm`,
+    });
+  }
+
+  function loadDesign(id: string) {
+    const template = templates.find((entry) => entry.id === id);
+    if (!template) return;
+    setDesignDraft(matchCell(structuredClone(template)));
+    setTemplateId(template.id);
+    setDesignDirty(false);
+  }
+
+  function newDesign(sizeId: string) {
+    setDesignDraft(matchCell(starterTemplate(sizeId, "A4 label")));
+    setTemplateId("");
+    setDesignDirty(false);
+  }
+
+  /** Start a new design from a built-in style, at the A4 grid made for it. */
+  function newPresetDesign(presetId: TemplatePresetId) {
+    setPresetPick("");
+    const preset = TEMPLATE_PRESETS.find((entry) => entry.id === presetId);
+    const nextSettings = preset ? { ...settings, layout: preset.layout } : settings;
+    if (nextSettings !== settings) setSettings(nextSettings);
+    const cell = sheetGeometry(nextSettings);
+    setDesignDraft(presetTemplate(presetId, cell.labelWidth, cell.labelHeight));
+    setTemplateId("");
+    setDesignDirty(true);
+  }
+
+  function duplicateDesign() {
+    if (!designDraft) return;
+    setDesignDraft({
+      ...structuredClone(designDraft),
+      id: newTemplateId(),
+      name: `${designDraft.name.trim() || "Template"} copy`,
+      updatedAt: Date.now(),
+    });
+    setTemplateId("");
+    setDesignDirty(true);
+  }
+
+  function deleteDesign() {
+    if (!templateId) return;
+    const list = templates.filter((entry) => entry.id !== templateId);
+    try {
+      saveTemplates(list);
+    } catch {
+      toast.error("The saved list could not be changed");
+      return;
+    }
+    setTemplateId("");
+    setDesignDirty(true);
+    toast.success("Saved template deleted", { description: "The design stays on the canvas." });
+  }
+
   function zoomBy(delta: number) {
     setZoom((current) => Math.min(1.5, Math.max(0.2, Math.round((current + delta) * 100) / 100)));
   }
@@ -491,12 +626,19 @@ export default function A4LabelSheetWorkspace() {
     setRows((current) => current.filter((row) => row.id !== id));
   }
 
-  function printSheet() {
+  async function printSheet() {
     if (totalLabels === 0) {
       toast.error("Add rows before printing");
       return;
     }
-    window.print();
+    try {
+      // The desktop app shows the Windows print dialog; a browser tab prints the page.
+      if (!(await printDesktopDocument())) window.print();
+    } catch (error) {
+      toast.error("The sheet could not be printed", {
+        description: error instanceof Error ? error.message : undefined,
+      });
+    }
   }
 
   const importPreview = importState
@@ -534,9 +676,6 @@ export default function A4LabelSheetWorkspace() {
 
       <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-2.5">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="hidden size-6 shrink-0 place-items-center rounded bg-foreground text-[9px] font-semibold text-background md:grid">
-            A4
-          </span>
           <div className="flex h-8 items-center gap-1.5 rounded-md border border-input px-2">
             <span className="text-[10px] font-medium tracking-[0.12em] text-muted-foreground uppercase">Brand</span>
             <input
@@ -547,21 +686,15 @@ export default function A4LabelSheetWorkspace() {
               placeholder="AL MADINA"
             />
           </div>
-          <span className="hidden shrink-0 items-center gap-1.5 rounded-md border border-border bg-muted/40 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground sm:flex">
-            A4 · {geometry.layout.label} · {perSheet} per sheet
-          </span>
-          <span className="hidden shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums xl:inline">
-            {totalLabels} labels · {totalSheets} {totalSheets === 1 ? "sheet" : "sheets"}
-          </span>
         </div>
 
         <div className="ml-auto flex shrink-0 items-center gap-1.5">
           <div className="flex items-center rounded-md border border-border bg-muted/40 p-0.5">
-            {(["preview", "rows"] as const).map((value) => (
+            {(["studio", "print", "rows"] as const).map((value) => (
               <button
                 key={value}
                 type="button"
-                onClick={() => setTab(value)}
+                onClick={() => (value === "studio" ? openDesign() : setTab(value))}
                 aria-pressed={tab === value}
                 className={cn(
                   "rounded px-2 py-0.5 text-[11px] font-medium capitalize transition-colors",
@@ -574,10 +707,6 @@ export default function A4LabelSheetWorkspace() {
               </button>
             ))}
           </div>
-          <Button variant="outline" size="sm" className="h-8" onClick={() => fileRef.current?.click()}>
-            <Upload className="size-3.5" />
-            <span className="hidden 2xl:inline">Upload CSV</span>
-          </Button>
           <Button size="sm" className="h-8" onClick={printSheet} disabled={totalLabels === 0}>
             <Printer className="size-3.5" />
             <span className="hidden lg:inline">Print A4 sheet</span>
@@ -585,6 +714,65 @@ export default function A4LabelSheetWorkspace() {
         </div>
       </div>
 
+      {tab === "studio" ? (
+        <div className="flex min-h-0 flex-1 flex-col">
+          <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border bg-background px-3">
+            <p className="truncate text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase">
+              Design
+            </p>
+            <p className="hidden truncate text-[10px] text-muted-foreground sm:block">
+              One label cell · {geometry.labelWidth} × {geometry.labelHeight} mm · {perSheet} per A4 sheet
+            </p>
+            <div className="ml-auto flex shrink-0 items-center gap-1.5">
+              <Select value={presetPick} onValueChange={(value) => newPresetDesign(value as TemplatePresetId)}>
+                <SelectTrigger className="h-7 w-36 text-[11px]" aria-label="Start a design from a preset">
+                  <SelectValue placeholder="Start from preset" />
+                </SelectTrigger>
+                <SelectContent>
+                  {TEMPLATE_PRESETS.map((preset) => (
+                    <SelectItem key={preset.id} value={preset.id}>
+                      {preset.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 text-[11px]"
+                disabled={!designDraft}
+                onClick={() => updateDesign((current) => matchCell(current))}
+              >
+                Match sheet cell
+              </Button>
+            </div>
+          </div>
+          <div className="min-h-0 flex-1">
+            {designDraft ? (
+              <LabelTemplateEditor
+                key={designDraft.id}
+                draft={designDraft}
+                savedId={templateId}
+                templates={templates}
+                dirty={designDirty}
+                brand={brand}
+                row={{
+                  name: rows[0]?.name || "CASHEW NUTS W320",
+                  plu: rows[0]?.plu || "5421",
+                  price: rows[0]?.price || "49.90/KG",
+                  origin: rows[0]?.origin || "India",
+                }}
+                onUpdate={updateDesign}
+                onLoadSaved={loadDesign}
+                onSave={saveDesign}
+                onNew={newDesign}
+                onDuplicate={duplicateDesign}
+                onDeleteSaved={deleteDesign}
+              />
+            ) : null}
+          </div>
+        </div>
+      ) : (
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto xl:flex-row xl:overflow-hidden">
         <aside className="order-2 flex shrink-0 flex-col border-t border-border bg-background xl:order-1 xl:h-full xl:min-h-0 xl:w-[280px] xl:shrink-0 xl:border-t-0 xl:border-r">
           <div className="flex h-9 shrink-0 items-center justify-between border-b border-border px-3">
@@ -670,22 +858,6 @@ export default function A4LabelSheetWorkspace() {
             </div>
           </div>
 
-          <div className="flex h-9 shrink-0 items-center border-b border-t border-border px-3">
-            <p className="text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase">Columns</p>
-          </div>
-          <div className="space-y-1 p-2.5">
-            {SHEET_FIELDS.map((field) => (
-              <div key={field.key} className="flex items-center justify-between gap-2 rounded-md border border-border px-2 py-1.5">
-                <span className="text-[11px] font-medium">{field.label}</span>
-                <span className="font-mono text-[10px] text-muted-foreground">{field.aliases[0]}</span>
-              </div>
-            ))}
-            <p className="pt-1 text-[10px] leading-relaxed text-muted-foreground">
-              Column names are matched automatically. The import dialog shows the result before the rows replace
-              the table.
-            </p>
-          </div>
-
           <div className="mt-auto space-y-1.5 border-t border-border p-2.5">
             <p className="text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase">Sheet</p>
             <div className="grid grid-cols-2 gap-x-2 gap-y-1 text-[11px]">
@@ -711,10 +883,10 @@ export default function A4LabelSheetWorkspace() {
         <section className="order-1 flex min-h-[52vh] min-w-0 shrink-0 flex-col overflow-hidden bg-muted/40 xl:order-2 xl:h-auto xl:min-h-0 xl:flex-1 xl:shrink">
           <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border bg-background px-3">
             <p className="truncate text-[10px] font-medium tracking-[0.14em] text-muted-foreground uppercase">
-              {tab === "preview" ? (labels.length > 0 ? "A4 sheets" : "Sample preview") : "Rows"}
+              {tab === "print" ? (labels.length > 0 ? "A4 sheets" : "Sample preview") : "Rows"}
             </p>
             <p className="truncate text-[10px] text-muted-foreground">
-              {tab === "preview"
+              {tab === "print"
                 ? labels.length > 0
                   ? `Sheet 1–${previewPages.length} · ${totalLabels} labels · ${perSheet} cells on every page`
                   : "Add data to replace this sample"
@@ -722,7 +894,7 @@ export default function A4LabelSheetWorkspace() {
             </p>
           </div>
 
-          {tab === "preview" ? (
+          {tab === "print" ? (
             <div
               ref={previewRef}
               onMouseDown={startPan}
@@ -742,7 +914,13 @@ export default function A4LabelSheetWorkspace() {
                         className="absolute left-0 top-0 origin-top-left"
                         style={{ transform: `scale(${zoom})` }}
                       >
-                        <SheetPage labels={pageLabels} brand={brand} settings={settings} geometry={geometry} template={activeTemplate} />
+                        <SheetPage
+                          labels={pageLabels}
+                          brand={brand}
+                          settings={settings}
+                          geometry={geometry}
+                          template={sheetTemplate}
+                        />
                       </div>
                     </div>
                     <p className="text-center text-[10px] font-medium text-muted-foreground">
@@ -920,7 +1098,16 @@ export default function A4LabelSheetWorkspace() {
 
             <div className="space-y-1.5">
               <p className="text-[10px] font-medium tracking-[0.12em] text-muted-foreground uppercase">Saved template</p>
-              <Select value={templateId || "none"} onValueChange={(value) => setTemplateId(value === "none" ? "" : value)}>
+              <Select
+                value={templateId || "none"}
+                onValueChange={(value) => {
+                  const id = value === "none" ? "" : value;
+                  const template = templates.find((entry) => entry.id === id);
+                  setTemplateId(id);
+                  setDesignDraft(template ? matchCell(structuredClone(template)) : null);
+                  setDesignDirty(false);
+                }}
+              >
                 <SelectTrigger className="h-7 w-full text-[11px]" aria-label="Print with a saved template">
                   <SelectValue placeholder="None" />
                 </SelectTrigger>
@@ -935,8 +1122,8 @@ export default function A4LabelSheetWorkspace() {
               </Select>
               <p className="text-[10px] leading-relaxed text-muted-foreground">
                 {templates.length > 0
-                  ? "A saved template replaces the label style above. Build one in Label studio."
-                  : "No saved templates yet. Build one in the Label studio page."}
+                  ? "A saved template replaces the label style above. Edit it in the Studio tab."
+                  : "No saved templates yet. Build one in the Studio tab."}
               </p>
             </div>
 
@@ -1242,6 +1429,7 @@ export default function A4LabelSheetWorkspace() {
           </div>
         </aside>
       </div>
+      )}
 
       {mounted
         ? createPortal(
@@ -1253,7 +1441,7 @@ export default function A4LabelSheetWorkspace() {
                   brand={brand}
                   settings={settings}
                   geometry={geometry}
-                  template={activeTemplate}
+                  template={sheetTemplate}
                 />
               ))}
             </div>,

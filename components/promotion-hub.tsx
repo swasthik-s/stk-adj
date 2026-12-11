@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { CheckCircle2, Download, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
-import { openModule } from "@/components/catalogue-shared";
+import { NoDataEmpty } from "@/components/catalogue-shared";
 import { EmptyState, Field, SectionCard, StatCard } from "@/components/ui-kit";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -163,14 +163,7 @@ export default function PromotionHubWorkspace() {
         }
       >
         {items.length === 0 ? (
-          <EmptyState>
-            Import the masterlist to plan a promotion.
-            <span className="mt-2 block">
-              <Button size="sm" onClick={() => openModule("catalogue")}>
-                Open Catalogue
-              </Button>
-            </span>
-          </EmptyState>
+          <NoDataEmpty />
         ) : (
           <>
             <div className="flex flex-wrap items-end gap-3">

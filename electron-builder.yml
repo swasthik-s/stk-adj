@@ -22,6 +22,18 @@ extraResources:
     filter:
       - "**/*"
       - "!**/*.map"
+  # The local API service. The host starts it so the app never opens offline.
+  - from: backend
+    to: backend
+    filter:
+      - "**/*"
+      - "!**/__pycache__/**"
+      - "!**/*.pyc"
+  # Portable Python runtime with the service dependencies (scripts/backend-runtime.mjs).
+  - from: python-runtime
+    to: python
+    filter:
+      - "**/*"
 win:
   target:
     - target: nsis

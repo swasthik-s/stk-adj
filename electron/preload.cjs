@@ -26,4 +26,7 @@ contextBridge.exposeInMainWorld("stkDesktop", {
   arch: process.arch,
   printerEngine: "windows-spooler",
   printers,
+  app: {
+    print: () => ipcRenderer.invoke("window:print"),
+  },
 });

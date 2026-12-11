@@ -5,6 +5,7 @@ import JsBarcode from "jsbarcode";
 import { Copy, Trash2 } from "lucide-react";
 import QRCode from "qrcode";
 
+import { barcodeFit } from "@/lib/zpl";
 import type { BarcodeElement, BarcodeSymbology, ElementType, LabelElement, Rotation } from "@/lib/zpl";
 import { cn } from "@/lib/utils";
 
@@ -42,17 +43,29 @@ function rotationStyle(rotation: Rotation): React.CSSProperties {
   return { transform: `rotate(${degrees}deg)`, transformOrigin: "top left" };
 }
 
-function BarcodeGraphic({ element, zoom }: { element: BarcodeElement; zoom: number }) {
+function BarcodeGraphic({
+  element,
+  zoom,
+  widthDots,
+  heightDots,
+}: {
+  element: BarcodeElement;
+  zoom: number;
+  widthDots: number;
+  heightDots: number;
+}) {
   const svgRef = useRef<SVGSVGElement>(null);
   const format = JS_BARCODE_FORMATS[element.symbology];
   const valid = isBarcodeDataValid(element.symbology, element.data);
+  // Same module width the printer gets, so the preview matches the label.
+  const moduleWidth = barcodeFit(element, widthDots, heightDots).moduleWidth;
 
   useEffect(() => {
     if (!svgRef.current || !format || !valid) return;
     try {
       JsBarcode(svgRef.current, element.data, {
         format,
-        width: Math.max(1, Math.round(element.moduleWidth * zoom)),
+        width: Math.max(1, Math.round(moduleWidth * zoom)),
         height: Math.max(12, Math.round(element.height * zoom)),
         displayValue: element.humanReadable,
         fontSize: Math.max(7, Math.round(12 * zoom)),
@@ -64,7 +77,7 @@ function BarcodeGraphic({ element, zoom }: { element: BarcodeElement; zoom: numb
     } catch {
       // Invalid payloads are reported in the inspector; leave the preview blank.
     }
-  }, [element.data, element.height, element.humanReadable, element.moduleWidth, format, valid, zoom]);
+  }, [element.data, element.height, element.humanReadable, moduleWidth, format, valid, zoom]);
 
   if (!format) {
     return (
@@ -280,7 +293,9 @@ export function LabelCanvas({
                   </span>
                 ) : null}
 
-              {element.type === "barcode" ? <BarcodeGraphic element={element} zoom={zoom} /> : null}
+              {element.type === "barcode" ? (
+                <BarcodeGraphic element={element} zoom={zoom} widthDots={widthDots} heightDots={heightDots} />
+              ) : null}
 
               {element.type === "qr" ? (
                 <QrGraphic

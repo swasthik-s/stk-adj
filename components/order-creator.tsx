@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { CheckCircle2, Download } from "lucide-react";
 import { toast } from "sonner";
 
-import { NumberCell, Pager, openModule, usePaged } from "@/components/catalogue-shared";
+import { NoDataEmpty, NumberCell, Pager, usePaged } from "@/components/catalogue-shared";
 import { EmptyState, Field, SectionCard } from "@/components/ui-kit";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -150,14 +150,7 @@ export default function OrderCreatorWorkspace() {
         }
       >
         {items.length === 0 ? (
-          <EmptyState>
-            Import the masterlist, then add sales, supplier, MOQ and pack-size columns to plan orders.
-            <span className="mt-2 block">
-              <Button size="sm" onClick={() => openModule("catalogue")}>
-                Open Catalogue
-              </Button>
-            </span>
-          </EmptyState>
+          <NoDataEmpty />
         ) : (
           <>
             <div className="flex flex-wrap items-end gap-4">

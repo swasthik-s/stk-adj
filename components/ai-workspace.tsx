@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { Send, Sparkles } from "lucide-react";
 
-import { openModule } from "@/components/catalogue-shared";
+import { NoDataEmpty, openModule } from "@/components/catalogue-shared";
 import { BusyButton, EmptyState, Notice, SectionCard } from "@/components/ui-kit";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -104,14 +104,7 @@ export default function AiWorkspace() {
         }
       >
         {store.items.length === 0 ? (
-          <EmptyState>
-            Import the masterlist first, then ask questions about margins, stock and risk.
-            <span className="mt-2 block">
-              <Button size="sm" onClick={() => openModule("catalogue")}>
-                Open Catalogue
-              </Button>
-            </span>
-          </EmptyState>
+          <NoDataEmpty />
         ) : (
           <>
             <div className="flex flex-wrap gap-2">

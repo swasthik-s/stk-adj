@@ -3,8 +3,8 @@
 import { useMemo } from "react";
 import { Download } from "lucide-react";
 
-import { openModule } from "@/components/catalogue-shared";
-import { EmptyState, SectionCard, StatCard } from "@/components/ui-kit";
+import { NoDataEmpty, openModule } from "@/components/catalogue-shared";
+import { SectionCard, StatCard } from "@/components/ui-kit";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -32,14 +32,7 @@ export default function ReportsWorkspace() {
   if (store.items.length === 0) {
     return (
       <SectionCard title="Reports" description="Catalogue valuation, margin and risk reporting.">
-        <EmptyState>
-          No data to report yet. Import the masterlist first.
-          <span className="mt-2 block">
-            <Button size="sm" onClick={() => openModule("catalogue")}>
-              Open Catalogue
-            </Button>
-          </span>
-        </EmptyState>
+        <NoDataEmpty />
       </SectionCard>
     );
   }

@@ -6,7 +6,7 @@ import { toast } from "sonner";
 
 import { ProductDetailDialog } from "@/components/product-detail";
 import { ImageFixDialog } from "@/components/image-fix-dialog";
-import { openModule, usePaged } from "@/components/catalogue-shared";
+import { NoDataEmpty, openModule, usePaged } from "@/components/catalogue-shared";
 import { EmptyState, Notice, SectionCard, StatCard, BusyButton } from "@/components/ui-kit";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -139,14 +139,7 @@ export default function ImageFixerWorkspace() {
         }
       >
         {items.length === 0 ? (
-          <EmptyState>
-            Import the masterlist first. Then fix the product images here.
-            <span className="mt-2 block">
-              <Button size="sm" onClick={() => openModule("catalogue")}>
-                Open Item master
-              </Button>
-            </span>
-          </EmptyState>
+          <NoDataEmpty />
         ) : (
           <>
             <div className="flex flex-wrap items-center gap-2">

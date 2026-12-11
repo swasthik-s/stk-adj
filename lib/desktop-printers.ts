@@ -72,6 +72,9 @@ type DesktopBridge = {
   platform: string;
   arch: string;
   printerEngine: string;
+  app?: {
+    print: () => Promise<BridgeResult<{ printed: boolean }>>;
+  };
   printers: {
     list: (options?: { refresh?: boolean }) => Promise<BridgeResult<DesktopPrinterInfo[]>>;
     selection: () => Promise<BridgeResult<DesktopSelection>>;
@@ -156,6 +159,14 @@ export async function probeDesktopPrinter(printerId: string): Promise<{ ok: bool
   const bridge = desktopBridge();
   if (!bridge) return { ok: false, win32: 0 };
   return unwrap(await bridge.printers.probe(printerId));
+}
+
+/** Print the current page with the Windows print dialog. False in a browser. */
+export async function printDesktopDocument(): Promise<boolean> {
+  const bridge = desktopBridge();
+  if (!bridge?.app) return false;
+  unwrap(await bridge.app.print());
+  return true;
 }
 
 export function onDesktopPrintersChanged(

@@ -262,7 +262,7 @@ export function emptyItem(): Item {
     itemNumber: "",
     barcode: "",
     extraBarcodes: [],
-    name: "New item",
+    name: "",
     brand: "",
     category: "",
     baseUnit: "PCS",

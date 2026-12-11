@@ -1,27 +1,45 @@
 import {
+  Activity,
+  ArrowLeftRight,
   BadgePercent,
   BarChart3,
   Boxes,
+  FileWarning,
   ClipboardCheck,
   Database,
   FileImage,
   FileSpreadsheet,
   FileText,
+  HardDrive,
   Layers3,
   LayoutGrid,
   LayoutDashboard,
+  Network,
+  PackageCheck,
   PackageSearch,
   PartyPopper,
   Printer,
-  PenTool,
+  ScanBarcode,
+  Scale,
+  ScrollText,
   Settings2,
   ShieldAlert,
   Sparkles,
+  TriangleAlert,
   ShieldCheck,
   ShoppingCart,
   Stamp,
   Tag,
+  Users,
+  Building2,
+  Banknote,
   Wrench,
+  Warehouse,
+  Landmark,
+  IdCard,
+  Factory,
+  Coins,
+  Handshake,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
@@ -45,11 +63,29 @@ export type ModuleId =
   | "labels"
   | "batch"
   | "sheet"
-  | "studio"
   | "approvals"
   | "governance"
   | "archive"
-  | "settings";
+  | "database"
+  | "settings"
+  | "item-intel"
+  | "movements"
+  | "reconciliation"
+  | "exceptions"
+  | "quality"
+  | "intel-reports"
+  | "health"
+  | "network"
+  | "procurement"
+  | "warehouse"
+  | "finance"
+  | "accounting"
+  | "production"
+  | "people"
+  | "assets"
+  | "crm"
+  | "head-office"
+  | "users";
 
 export type ModuleMeta = {
   id: ModuleId;
@@ -61,7 +97,13 @@ export type ModuleMeta = {
   accelerator?: string;
 };
 
-export type NavGroup = { group: string; items: ModuleMeta[] };
+export type NavGroup = {
+  group: string;
+  items: ModuleMeta[];
+  /** Icon and one-line purpose for the left rail. */
+  icon: LucideIcon;
+  blurb: string;
+};
 
 export const MODULES: Record<ModuleId, ModuleMeta> = {
   overview: {
@@ -210,19 +252,11 @@ export const MODULES: Record<ModuleId, ModuleMeta> = {
   },
   sheet: {
     id: "sheet",
-    label: "A4 label sheet",
-    title: "A4 label sheet",
+    label: "Labels",
+    title: "Label studio & print",
     description:
-      "Print six beautiful shelf labels on one A4 page. Upload product names, PLU numbers and prices from CSV or TXT, then print on any A4 printer.",
+      "Build one label design in the Studio tab, then print it in the Print tab: six labels on an A4 page by default, or another grid. Import product names, PLU numbers, prices and origins from CSV or TXT.",
     icon: LayoutGrid,
-  },
-  studio: {
-    id: "studio",
-    label: "Label studio",
-    title: "Label studio",
-    description:
-      "Build free-form shelf label templates: place text, boxes, lines and the logo, then save them and print them from the A4 label sheet.",
-    icon: PenTool,
   },
   batch: {
     id: "batch",
@@ -257,6 +291,158 @@ export const MODULES: Record<ModuleId, ModuleMeta> = {
       "Browse saved analysis sessions, matching runs, snapshots, generated batches and reusable templates.",
     icon: Database,
   },
+  database: {
+    id: "database",
+    label: "Database",
+    title: "Database & sync",
+    description:
+      "Choose where the app keeps its records: cloud MongoDB, so every PC shares the same data, or offline on this PC.",
+    icon: HardDrive,
+  },
+  "item-intel": {
+    id: "item-intel",
+    label: "Item intelligence",
+    title: "Item intelligence",
+    description:
+      "Complete item profiles from Supabase: every barcode, the unit and conversion, branch prices, branch costs, stock per branch and data quality.",
+    icon: ScanBarcode,
+  },
+  movements: {
+    id: "movements",
+    label: "Stock movements",
+    title: "Inventory intelligence",
+    description:
+      "Stock movement history from iTrade transactions: GRN, sales, sales and purchase returns, adjustments, transfers and damages, in base units.",
+    icon: ArrowLeftRight,
+  },
+  reconciliation: {
+    id: "reconciliation",
+    label: "Reconciliation",
+    title: "Stock reconciliation",
+    description:
+      "Opening stock plus stock in minus stock out, compared with the actual closing snapshot, with the variance and the reason for every line.",
+    icon: Scale,
+  },
+  exceptions: {
+    id: "exceptions",
+    label: "Exceptions",
+    title: "Exception detection",
+    description:
+      "Negative stock, missing or duplicate transactions, missing item mappings, wrong unit conversions, unexplained variances and sales below cost.",
+    icon: TriangleAlert,
+  },
+  quality: {
+    id: "quality",
+    label: "Data quality",
+    title: "Data quality",
+    description:
+      "Missing master data, invalid barcodes, missing units, invalid prices, transactions without a reference and incomplete stock snapshots.",
+    icon: FileWarning,
+  },
+  "intel-reports": {
+    id: "intel-reports",
+    label: "Stock reports",
+    title: "Stock reports",
+    description:
+      "Daily and historical reconciliation, item discrepancies, branch comparisons, negative stock, cost anomalies and data quality, ready to export.",
+    icon: ScrollText,
+  },
+  health: {
+    id: "health",
+    label: "System health",
+    title: "System health",
+    description:
+      "Supabase sync, the last successful ingestion, data completeness, open findings and the last saved reconciliation.",
+    icon: Activity,
+  },
+  network: {
+    id: "network",
+    label: "Node & sync",
+    title: "Node & sync",
+    description:
+      "This outlet's own node: its identity, its peers, what each peer has acknowledged, what is still pending, and every refused or conflicting event.",
+    icon: Network,
+  },
+  procurement: {
+    id: "procurement",
+    label: "Procurement",
+    title: "Procurement",
+    description:
+      "Suppliers, purchase orders, goods receipts, supplier invoices and the three-way match between all three.",
+    icon: PackageCheck,
+  },
+  finance: {
+    id: "finance",
+    label: "Finance",
+    title: "Finance",
+    description:
+      "Supplier invoices, payments and a double-entry ledger built from every goods receipt, invoice and payment.",
+    icon: Banknote,
+  },
+  warehouse: {
+    id: "warehouse",
+    label: "Warehouse",
+    title: "Warehouse",
+    description:
+      "Bins, put-away from each goods receipt, physical stock counts and returns to the supplier, with the exact quantity that is placed and the variance that is counted.",
+    icon: Warehouse,
+  },
+  accounting: {
+    id: "accounting",
+    label: "Accounting control",
+    title: "Accounting control",
+    description:
+      "The chart of accounts that governs every posting, the balance of each account, and the month lock that stops a late entry.",
+    icon: Landmark,
+  },
+  production: {
+    id: "production",
+    label: "Production",
+    title: "Production",
+    description:
+      "Bills of materials, production orders, planned against produced quantity, and the component usage of each order.",
+    icon: Factory,
+  },
+  people: {
+    id: "people",
+    label: "People",
+    title: "People",
+    description:
+      "The staff record with job, branch, salary and hire date, plus the leave register with a decision and an overlap check.",
+    icon: IdCard,
+  },
+  assets: {
+    id: "assets",
+    label: "Assets",
+    title: "Assets",
+    description:
+      "Fixed assets at cost, straight-line monthly depreciation posted once per month to the ledger, and the book value that remains.",
+    icon: Coins,
+  },
+  crm: {
+    id: "crm",
+    label: "Customers",
+    title: "Customers & CRM",
+    description:
+      "Customer records and every contact note, call, visit, meeting or complaint, in the order it happened.",
+    icon: Handshake,
+  },
+  "head-office": {
+    id: "head-office",
+    label: "Head office",
+    title: "Head office console",
+    description:
+      "Choose an outlet and read only the documents that outlet replicated to this node, with freshness and conflicts.",
+    icon: Building2,
+  },
+  users: {
+    id: "users",
+    label: "Users & access",
+    title: "Users & access",
+    description:
+      "Local accounts for this node: sign in, choose a role, disable an account and see the last sign-in.",
+    icon: Users,
+  },
   settings: {
     id: "settings",
     label: "Settings",
@@ -269,11 +455,67 @@ export const MODULES: Record<ModuleId, ModuleMeta> = {
 };
 
 export const NAV: NavGroup[] = [
-  { group: "Workspace", items: [MODULES.overview, MODULES.catalogue, MODULES.pdf, MODULES.image] },
-  { group: "Inventory", items: [MODULES.negative, MODULES.audit, MODULES.fixer, MODULES.images, MODULES.templates, MODULES.layouts] },
-  { group: "Intelligence", items: [MODULES.assistant, MODULES.repricer, MODULES.risk, MODULES.orders, MODULES.promotions, MODULES.reports] },
-  { group: "Printing", items: [MODULES.labels, MODULES.batch, MODULES.sheet, MODULES.studio] },
-  { group: "System", items: [MODULES.approvals, MODULES.governance, MODULES.archive, MODULES.settings] },
+  {
+    group: "Workspace",
+    icon: LayoutDashboard,
+    blurb: "Start here, and bring documents in",
+    items: [MODULES.overview, MODULES.catalogue, MODULES.pdf, MODULES.image],
+  },
+  {
+    group: "Inventory",
+    icon: Boxes,
+    blurb: "Check, fix and prepare item data",
+    items: [MODULES.negative, MODULES.audit, MODULES.fixer, MODULES.images, MODULES.templates, MODULES.layouts],
+  },
+  {
+    group: "Intelligence",
+    icon: Sparkles,
+    blurb: "Prices, orders, promotions and reports",
+    items: [MODULES.assistant, MODULES.repricer, MODULES.risk, MODULES.orders, MODULES.promotions, MODULES.reports],
+  },
+  {
+    group: "Stock",
+    icon: Scale,
+    blurb: "Reconcile stock and find every error",
+    items: [
+      MODULES["item-intel"],
+      MODULES.movements,
+      MODULES.reconciliation,
+      MODULES.exceptions,
+      MODULES.quality,
+      MODULES["intel-reports"],
+      MODULES.health,
+    ],
+  },
+  {
+    group: "Operations",
+    icon: Building2,
+    blurb: "Buy, receive, pay and report to head office",
+    items: [
+      MODULES.procurement,
+      MODULES.warehouse,
+      MODULES.finance,
+      MODULES.accounting,
+      MODULES.production,
+      MODULES.assets,
+      MODULES.people,
+      MODULES.crm,
+      MODULES["head-office"],
+      MODULES.users,
+    ],
+  },
+  {
+    group: "Printing",
+    icon: Printer,
+    blurb: "Design labels and send print jobs",
+    items: [MODULES.labels, MODULES.batch, MODULES.sheet],
+  },
+  {
+    group: "System",
+    icon: ShieldCheck,
+    blurb: "Approvals, records and app setup",
+    items: [MODULES.approvals, MODULES.governance, MODULES.archive, MODULES.database, MODULES.network, MODULES.settings],
+  },
 ];
 
 /** Flat order used by Alt+Arrow navigation. */

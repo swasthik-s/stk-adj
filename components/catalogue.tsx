@@ -1,19 +1,35 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
-import { Download, Eye, FileSpreadsheet, Image as ImageIcon, Plus, Search, Trash2, Upload } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
+  Download,
+  Eye,
+  FileSpreadsheet,
+  Folder,
+  Image as ImageIcon,
+  Plus,
+  Search,
+  Trash2,
+  Upload,
+} from "lucide-react";
 import { toast } from "sonner";
 
 import {
+  NoDataNotice,
   NumberCell,
-  Pager,
+  consumeManualEntry,
   TextCell,
   formatDateTime,
   openModule,
   usePaged,
   type ParsedTable,
 } from "@/components/catalogue-shared";
-import { BusyButton, EmptyState, Field, FileDrop, Notice, SectionCard, StatCard } from "@/components/ui-kit";
+import { ManualItemDialog } from "@/components/manual-item-dialog";
+import { BusyButton, Field, FileDrop, Notice, SectionCard } from "@/components/ui-kit";
 import { Badge } from "@/components/ui/badge";
 import { ImageFixDialog } from "@/components/image-fix-dialog";
 import { ProductDetailDialog } from "@/components/product-detail";
@@ -21,7 +37,6 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
-import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { downloadBlob, errorMessage, saveBlob } from "@/lib/api";
@@ -34,14 +49,12 @@ import {
   buildItems,
   detectCompetitors,
   detectMapping,
-  emptyItem,
   type CompetitorColumn,
   type FieldKey,
   type Mapping,
 } from "@/lib/catalogue/import-map";
 import { calcMarginPct, formatMoney } from "@/lib/catalogue/retail-math";
 import {
-  addItem,
   bulkUpdate,
   clearCatalogue,
   importItems,
@@ -67,6 +80,17 @@ type ImageCandidate = {
 
 type NoticeState = { tone: "info" | "success" | "warning" | "error"; text: string };
 
+/** One figure in the compact status strip above the grid. */
+function Stat({ label, value, note }: { label: string; value: string; note?: string }) {
+  return (
+    <span className="flex min-w-0 items-baseline gap-1.5">
+      <span className="text-muted-foreground">{label}</span>
+      <span className="font-semibold tabular-nums">{value}</span>
+      {note ? <span className="text-[11px] text-muted-foreground">{note}</span> : null}
+    </span>
+  );
+}
+
 export default function CatalogueWorkspace() {
   const store = useCatalogueStore();
   const items = store.items;
@@ -80,7 +104,8 @@ export default function CatalogueWorkspace() {
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState(0);
   const [message, setMessage] = useState<NoticeState | null>(null);
-  const [showImport, setShowImport] = useState(items.length === 0);
+  const [showImport, setShowImport] = useState(false);
+  const [manualOpen, setManualOpen] = useState(false);
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("ALL");
@@ -93,6 +118,46 @@ export default function CatalogueWorkspace() {
   const [imageItem, setImageItem] = useState<Item | null>(null);
   const [detailItem, setDetailItem] = useState<Item | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+
+  // Any screen can ask for the manual entry form.
+  useEffect(() => {
+    function handleManualEntry() {
+      consumeManualEntry();
+      setManualOpen(true);
+    }
+    window.addEventListener("stk:manual-entry", handleManualEntry);
+    if (consumeManualEntry()) setManualOpen(true);
+    return () => window.removeEventListener("stk:manual-entry", handleManualEntry);
+  }, []);
+
+  // Keyboard, as in the iTrade item master: F9 adds, Ctrl+E edits, Esc clears.
+  useEffect(() => {
+    function handleKey(event: KeyboardEvent) {
+      const target = event.target as HTMLElement | null;
+      const typing =
+        target instanceof HTMLElement &&
+        (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
+      if (event.key === "F9") {
+        event.preventDefault();
+        setManualOpen(true);
+        return;
+      }
+      if (typing) return;
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "e") {
+        const first = items.find((item) => selected.has(item.id));
+        if (first) {
+          event.preventDefault();
+          setDetailItem(first);
+        }
+        return;
+      }
+      if (event.key === "Escape" && selected.size > 0) {
+        setSelected(new Set());
+      }
+    }
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [items, selected]);
 
   const stats = useMemo(
     () =>
@@ -116,6 +181,24 @@ export default function CatalogueWorkspace() {
     return Array.from(set).sort();
   }, [items]);
 
+  const categoryCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const item of items) {
+      const key = item.category.trim();
+      if (key) map.set(key, (map.get(key) ?? 0) + 1);
+    }
+    return map;
+  }, [items]);
+
+  const supplierCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const item of items) {
+      const key = item.supplierName.trim();
+      if (key) map.set(key, (map.get(key) ?? 0) + 1);
+    }
+    return map;
+  }, [items]);
+
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return items.filter((item) => {
@@ -137,6 +220,8 @@ export default function CatalogueWorkspace() {
   }, [items, query, category, supplier, status, settings.expiryWarningDays]);
 
   const paging = usePaged(filtered, 50);
+  const recordStart = filtered.length === 0 ? 0 : (paging.page - 1) * paging.size + 1;
+  const recordEnd = Math.min(filtered.length, paging.page * paging.size);
 
   const requiredReady = REQUIRED_FIELDS.every((field) => Boolean(mapping[field]));
 
@@ -354,12 +439,20 @@ export default function CatalogueWorkspace() {
 
   return (
     <div className="space-y-4">
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
-        <StatCard label="Items in workspace" value={stats.skus.toLocaleString()} note={`${stats.categoryCount} categories`} />
-        <StatCard label="Stock value at cost" value={formatMoney(stats.inventoryValue)} note={`${stats.stockUnits.toLocaleString()} units`} />
-        <StatCard label="Average GP" value={stats.avgGp === null ? "—" : `${stats.avgGp.toFixed(1)}%`} note={`Weighted ${stats.weightedGp?.toFixed(1) ?? "—"}%`} />
-        <StatCard label="Needs attention" value={stats.attention.toLocaleString()} note={`${stats.negativeStock} negative · ${stats.missingCost} no cost`} />
-        <StatCard label="Image coverage" value={`${stats.imageCoverage}%`} note={`${stats.missingImage} without an image`} />
+      <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1 rounded-lg border border-border bg-card px-3 py-2 text-xs">
+        <Stat label="Items" value={stats.skus.toLocaleString()} note={`${stats.categoryCount} categories`} />
+        <Stat label="Stock value" value={formatMoney(stats.inventoryValue)} note={`${stats.stockUnits.toLocaleString()} units`} />
+        <Stat
+          label="Average GP"
+          value={stats.avgGp === null ? "—" : `${stats.avgGp.toFixed(1)}%`}
+          note={`weighted ${stats.weightedGp?.toFixed(1) ?? "—"}%`}
+        />
+        <Stat
+          label="Needs attention"
+          value={stats.attention.toLocaleString()}
+          note={`${stats.negativeStock} negative, ${stats.missingCost} no cost`}
+        />
+        <Stat label="Image coverage" value={`${stats.imageCoverage}%`} note={`${stats.missingImage} missing`} />
       </div>
 
       {parsed ? (
@@ -451,7 +544,8 @@ export default function CatalogueWorkspace() {
       <SectionCard
         title="Item master"
         description="Search, correct and value the catalogue. Every edit is written to the audit trail."
-        actions={
+      >
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-border pb-2">
           <>
             <input
               ref={fileInput}
@@ -464,11 +558,7 @@ export default function CatalogueWorkspace() {
               <Upload />
               Import
             </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => addItem(emptyItem())}
-            >
+            <Button size="sm" onClick={() => setManualOpen(true)} title="Add an item by hand (F9)">
               <Plus />
               Add item
             </Button>
@@ -487,7 +577,7 @@ export default function CatalogueWorkspace() {
               onClick={() => {
                 clearCatalogue();
                 setSelected(new Set());
-                setShowImport(true);
+                setShowImport(false);
                 toast.success("Workspace cleared.");
               }}
             >
@@ -495,15 +585,80 @@ export default function CatalogueWorkspace() {
               Clear
             </Button>
           </>
-        }
-      >
+          <span className="ml-auto hidden text-[11px] text-muted-foreground lg:inline">
+            F9 adds an item · Ctrl+E opens the selected one
+          </span>
+        </div>
         {items.length === 0 ? (
-          <EmptyState>
-            No masterlist yet. Import a CSV or Excel export from iTrade to open the Repricer, Risk Analyser, Order
-            Creator and Promotion Hub.
-          </EmptyState>
+          <NoDataNotice />
         ) : (
-          <>
+          <div className="grid min-w-0 gap-3 md:grid-cols-[176px_minmax(0,1fr)]">
+            <aside className="min-w-0 self-start rounded-lg border border-border bg-muted/20 p-1.5 md:sticky md:top-0">
+              <p className="px-1.5 pt-0.5 pb-1 text-[10px] font-semibold tracking-[0.14em] text-muted-foreground uppercase">
+                Groups
+              </p>
+              <div className="max-h-[340px] space-y-0.5 overflow-y-auto">
+                <button
+                  type="button"
+                  onClick={() => setCategory("ALL")}
+                  aria-pressed={category === "ALL"}
+                  className={`flex w-full items-center gap-1.5 rounded px-1.5 py-1 text-left text-xs transition-colors ${
+                    category === "ALL" ? "bg-primary/10 font-medium text-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground"
+                  }`}
+                >
+                  <Folder className="size-3.5 shrink-0" />
+                  <span className="min-w-0 flex-1 truncate">All items</span>
+                  <span className="shrink-0 tabular-nums text-[10px] text-muted-foreground">{items.length.toLocaleString()}</span>
+                </button>
+                {Array.from(categoryCounts.keys())
+                  .sort((a, b) => a.localeCompare(b))
+                  .map((name) => (
+                    <button
+                      key={name}
+                      type="button"
+                      onClick={() => setCategory(name)}
+                      aria-pressed={category === name}
+                      title={name}
+                      className={`flex w-full items-center gap-1.5 rounded py-1 pr-1.5 pl-4 text-left text-xs transition-colors ${
+                        category === name ? "bg-primary/10 font-medium text-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground"
+                      }`}
+                    >
+                      <span className="min-w-0 flex-1 truncate">{name}</span>
+                      <span className="shrink-0 tabular-nums text-[10px] text-muted-foreground">
+                        {(categoryCounts.get(name) ?? 0).toLocaleString()}
+                      </span>
+                    </button>
+                  ))}
+              </div>
+              {suppliers.length > 0 ? (
+                <>
+                  <p className="border-t border-border px-1.5 pt-1.5 pb-1 text-[10px] font-semibold tracking-[0.14em] text-muted-foreground uppercase">
+                    Suppliers
+                  </p>
+                  <div className="max-h-[200px] space-y-0.5 overflow-y-auto">
+                    {suppliers.map((name) => (
+                      <button
+                        key={name}
+                        type="button"
+                        onClick={() => setSupplier(supplier === name ? "ALL" : name)}
+                        aria-pressed={supplier === name}
+                        title={name}
+                        className={`flex w-full items-center gap-1.5 rounded px-1.5 py-1 text-left text-xs transition-colors ${
+                          supplier === name ? "bg-primary/10 font-medium text-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground"
+                        }`}
+                      >
+                        <span className="min-w-0 flex-1 truncate">{name}</span>
+                        <span className="shrink-0 tabular-nums text-[10px] text-muted-foreground">
+                          {(supplierCounts.get(name) ?? 0).toLocaleString()}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </>
+              ) : null}
+            </aside>
+
+            <div className="min-w-0 space-y-2">
             <div className="flex flex-wrap items-center gap-2">
               <div className="relative min-w-[220px] flex-1">
                 <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -605,9 +760,9 @@ export default function CatalogueWorkspace() {
 
             {message ? <Notice tone={message.tone}>{message.text}</Notice> : null}
 
-            <ScrollArea className="rounded-lg border border-border">
-              <Table className="min-w-[1240px]">
-                <TableHeader className="sticky top-0 z-10 bg-card">
+            <div className="min-w-0 overflow-x-auto rounded-lg border border-border">
+              <Table className="min-w-[1420px] text-xs">
+                <TableHeader className="sticky top-0 z-10 bg-card [&_th]:h-8 [&_th]:text-[11px]">
                   <TableRow>
                     <TableHead className="w-10">
                       <Checkbox
@@ -626,11 +781,14 @@ export default function CatalogueWorkspace() {
                       />
                     </TableHead>
                     <TableHead>Item</TableHead>
+                    <TableHead>Item No</TableHead>
                     <TableHead>Category</TableHead>
+                    <TableHead>Unit</TableHead>
+                    <TableHead className="text-right">Stock</TableHead>
                     <TableHead className="text-right">Cost</TableHead>
+                    <TableHead className="text-right">WAC</TableHead>
                     <TableHead className="text-right">Price</TableHead>
                     <TableHead className="text-right">GP %</TableHead>
-                    <TableHead className="text-right">Stock</TableHead>
                     <TableHead className="text-right">Outer</TableHead>
                     <TableHead className="text-right">Daily</TableHead>
                     <TableHead>Supplier</TableHead>
@@ -642,7 +800,7 @@ export default function CatalogueWorkspace() {
                   {paging.paged.map((item) => {
                     const gp = calcMarginPct(item.cost, item.price);
                     return (
-                      <TableRow key={item.id}>
+                      <TableRow key={item.id} data-state={selected.has(item.id) ? "selected" : undefined}>
                         <TableCell>
                           <Checkbox
                             aria-label={`Select ${item.name}`}
@@ -651,19 +809,39 @@ export default function CatalogueWorkspace() {
                           />
                         </TableCell>
                         <TableCell className="max-w-[280px]">
+                          <div className="min-w-0">
+                            <TextCell
+                              ariaLabel={`Name of ${item.name}`}
+                              value={item.name}
+                              onChange={(value) => updateItem(item.id, { name: value }, "Renamed item")}
+                              className="font-medium"
+                            />
+                            <span className="block truncate px-2 text-[11px] text-muted-foreground tabular-nums">
+                              {item.barcode || "No barcode"}
+                            </span>
+                          </div>
+                        </TableCell>
+                        <TableCell>
                           <TextCell
-                            ariaLabel={`Name of ${item.name}`}
-                            value={item.name}
-                            onChange={(value) => updateItem(item.id, { name: value }, "Renamed item")}
-                            className="font-medium"
+                            ariaLabel={`Item number of ${item.name}`}
+                            value={item.itemNumber}
+                            onChange={(value) => updateItem(item.id, { itemNumber: value }, "Changed item number")}
+                            className="w-28 text-xs tabular-nums"
                           />
-                          <span className="px-2 text-[11px] text-muted-foreground tabular-nums">{item.barcode || "No barcode"}</span>
                         </TableCell>
                         <TableCell>
                           <TextCell
                             ariaLabel={`Category of ${item.name}`}
                             value={item.category}
                             onChange={(value) => updateItem(item.id, { category: value }, "Changed category")}
+                          />
+                        </TableCell>
+                        <TableCell className="text-xs text-muted-foreground tabular-nums">{item.baseUnit}</TableCell>
+                        <TableCell className="text-right">
+                          <NumberCell
+                            ariaLabel={`Stock of ${item.name}`}
+                            value={item.stock}
+                            onChange={(value) => updateItem(item.id, { stock: value ?? 0 }, "Changed stock")}
                           />
                         </TableCell>
                         <TableCell className="text-right">
@@ -675,6 +853,13 @@ export default function CatalogueWorkspace() {
                         </TableCell>
                         <TableCell className="text-right">
                           <NumberCell
+                            ariaLabel={`WAC of ${item.name}`}
+                            value={item.wac}
+                            onChange={(value) => updateItem(item.id, { wac: value }, "Changed WAC")}
+                          />
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <NumberCell
                             ariaLabel={`Price of ${item.name}`}
                             value={item.price}
                             onChange={(value) => updateItem(item.id, { price: value }, "Changed price")}
@@ -682,13 +867,6 @@ export default function CatalogueWorkspace() {
                         </TableCell>
                         <TableCell className={`text-right text-sm tabular-nums ${gp !== null && gp < 0 ? "text-destructive" : ""}`}>
                           {gp === null ? "—" : `${gp.toFixed(1)}%`}
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <NumberCell
-                            ariaLabel={`Stock of ${item.name}`}
-                            value={item.stock}
-                            onChange={(value) => updateItem(item.id, { stock: value ?? 0 }, "Changed stock")}
-                          />
                         </TableCell>
                         <TableCell className="text-right">
                           <NumberCell
@@ -712,7 +890,13 @@ export default function CatalogueWorkspace() {
                           />
                         </TableCell>
                         <TableCell>
-                          <Button variant="ghost" size="icon-sm" aria-label={`Open details for ${item.name}`} onClick={() => setDetailItem(item)}>
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={`Open details for ${item.name}`}
+                            title="Open details (Ctrl+E)"
+                            onClick={() => setDetailItem(item)}
+                          >
                             <Eye />
                           </Button>
                         </TableCell>
@@ -741,22 +925,64 @@ export default function CatalogueWorkspace() {
                   })}
                 </TableBody>
               </Table>
-              <ScrollBar orientation="horizontal" />
-            </ScrollArea>
-            <Pager page={paging.page} pageCount={paging.pageCount} total={paging.total} onPage={paging.setPage} />
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-1.5">
+              <span className="text-xs text-muted-foreground tabular-nums">
+                Record {recordStart.toLocaleString()}–{recordEnd.toLocaleString()} of {filtered.length.toLocaleString()}
+                {selected.size > 0 ? ` · ${selected.size} selected` : ""}
+              </span>
+              <div className="flex items-center gap-1">
+                <Button variant="outline" size="icon-sm" aria-label="First page" disabled={paging.page <= 1} onClick={() => paging.setPage(1)}>
+                  <ChevronsLeft />
+                </Button>
+                <Button
+                  variant="outline"
+                  size="icon-sm"
+                  aria-label="Previous page"
+                  disabled={paging.page <= 1}
+                  onClick={() => paging.setPage(paging.page - 1)}
+                >
+                  <ChevronLeft />
+                </Button>
+                <span className="px-1 text-xs text-muted-foreground tabular-nums">
+                  Page {paging.page} of {paging.pageCount}
+                </span>
+                <Button
+                  variant="outline"
+                  size="icon-sm"
+                  aria-label="Next page"
+                  disabled={paging.page >= paging.pageCount}
+                  onClick={() => paging.setPage(paging.page + 1)}
+                >
+                  <ChevronRight />
+                </Button>
+                <Button
+                  variant="outline"
+                  size="icon-sm"
+                  aria-label="Last page"
+                  disabled={paging.page >= paging.pageCount}
+                  onClick={() => paging.setPage(paging.pageCount)}
+                >
+                  <ChevronsRight />
+                </Button>
+              </div>
+            </div>
             <p className="text-xs text-muted-foreground">
               {store.sourceName ? `Source: ${store.sourceName}` : "Manual items"}
               {store.importedAt ? ` · imported ${formatDateTime(store.importedAt)}` : ""}
+              {paging.total === 0 ? " · no item matches these filters" : ""}
             </p>
-          </>
+            </div>
+          </div>
         )}
       </SectionCard>
 
+      <ManualItemDialog open={manualOpen} onOpenChange={setManualOpen} />
       <ImageFixDialog item={imageItem} onClose={() => setImageItem(null)} />
       <ProductDetailDialog item={detailItem} onClose={() => setDetailItem(null)} />
 
       {items.length === 0 ? (
-        <SectionCard title="What the workspace unlocks" description="One import powers every module.">
+        <SectionCard title="What the workspace unlocks" description="The same item list powers every module.">
           <div className="flex flex-wrap gap-2">
             {[
               ["repricer", "Repricer"],

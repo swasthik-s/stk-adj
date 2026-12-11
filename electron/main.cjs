@@ -23,15 +23,21 @@ const netNative = require("node:net");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 
+const { createBackend } = require("./backend.cjs");
 const { createEngine } = require("./print-engine.cjs");
 
 const APP_SCHEME = "stk";
 const APP_ORIGIN = `${APP_SCHEME}://app`;
 const DEV_URL = process.env.STK_DEV_URL || "http://127.0.0.1:3000";
-const PYTHON_API_URL = (process.env.STK_PYTHON_API_URL || process.env.PYTHON_API_URL || "http://127.0.0.1:8000").replace(
-  /\/+$/,
-  "",
-);
+// The local API service is started by the host; this is the last-resort address
+// used when it could not be started.
+const FALLBACK_API = "http://127.0.0.1:8000";
+let apiBase = "";
+let apiService = null;
+
+function apiOrigin() {
+  return apiBase || FALLBACK_API;
+}
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -90,7 +96,7 @@ function startEmbeddedServer() {
       NODE_ENV: "production",
       PORT: String(webPort),
       HOSTNAME: "127.0.0.1",
-      PYTHON_API_URL,
+      PYTHON_API_URL: apiOrigin(),
       STK_DESKTOP: "1",
       NEXT_TELEMETRY_DISABLED: "1",
     };
@@ -147,7 +153,8 @@ function installProtocolHandler() {
     const isApi = url.pathname === "/api" || url.pathname.startsWith("/api/");
 
     if (isApi) {
-      const target = `${PYTHON_API_URL}${url.pathname}${url.search}`;
+      const origin = apiOrigin();
+      const target = `${origin}${url.pathname}${url.search}`;
       const headers = new Headers(request.headers);
       headers.delete("host");
       headers.delete("origin");
@@ -164,7 +171,7 @@ function installProtocolHandler() {
         log("api-proxy", error);
         return new Response(
           JSON.stringify({
-            detail: `The Python API at ${PYTHON_API_URL} is unreachable. Start the backend and try again.`,
+            detail: `The local API service at ${origin} is not answering. Restart STK-ADJ.`,
           }),
           { status: 502, headers: { "content-type": "application/json" } },
         );
@@ -303,6 +310,25 @@ function registerIpc() {
     }),
   );
 
+  // The A4 sheet uses the Windows print dialog, not the Chromium preview.
+  ipcMain.handle(
+    "window:print",
+    safe(async (event) => {
+      const window = BrowserWindow.fromWebContents(event.sender);
+      if (!window) throw new Error("The window is not ready.");
+      await new Promise((resolve, reject) => {
+        window.webContents.print(
+          { silent: false, printBackground: true },
+          (success, failureReason) => {
+            if (success) resolve();
+            else reject(new Error(failureReason || "The printer did not accept the job."));
+          },
+        );
+      });
+      return { printed: true };
+    }),
+  );
+
   stopWatching = engine.watch(({ queues, signature }) => {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send("printers:changed", { queues, signature });
@@ -310,10 +336,37 @@ function registerIpc() {
   });
 }
 
+function windowStateFile() {
+  return path.join(app.getPath("userData"), "window-state.json");
+}
+
+function readWindowState() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(windowStateFile(), "utf8"));
+    if (typeof parsed.width === "number" && typeof parsed.height === "number") return parsed;
+  } catch {
+    /* first run */
+  }
+  return null;
+}
+
+function saveWindowState(window) {
+  try {
+    const maximized = window.isMaximized();
+    const bounds = maximized ? window.getNormalBounds() : window.getBounds();
+    fs.writeFileSync(windowStateFile(), JSON.stringify({ ...bounds, maximized }));
+  } catch (error) {
+    log("window-state", error);
+  }
+}
+
 function createWindow() {
+  const saved = readWindowState();
   mainWindow = new BrowserWindow({
-    width: 1440,
-    height: 900,
+    width: saved ? saved.width : 1440,
+    height: saved ? saved.height : 900,
+    x: saved ? saved.x : undefined,
+    y: saved ? saved.y : undefined,
     minWidth: 1024,
     minHeight: 700,
     show: false,
@@ -329,11 +382,33 @@ function createWindow() {
     },
   });
 
+  mainWindow.setMenuBarVisibility(false);
+  if (saved && saved.maximized) mainWindow.maximize();
+
   mainWindow.once("ready-to-show", () => mainWindow.show());
+  mainWindow.on("close", () => saveWindowState(mainWindow));
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     void shell.openExternal(url);
     return { action: "deny" };
+  });
+
+  // Keep the window on the application. External pages open in the browser.
+  mainWindow.webContents.on("will-navigate", (event, url) => {
+    if (url.startsWith(isDev ? DEV_URL : APP_ORIGIN)) return;
+    event.preventDefault();
+  });
+
+  // A desktop window does not reload and does not expose developer tools.
+  mainWindow.webContents.on("before-input-event", (event, input) => {
+    if (isDev) return;
+    const key = String(input.key || "").toLowerCase();
+    const blocked =
+      key === "f12" ||
+      key === "f5" ||
+      (input.control && input.shift && ["i", "j", "c"].includes(key)) ||
+      (input.control && key === "r");
+    if (blocked) event.preventDefault();
   });
 
   const target = isDev ? DEV_URL : `${APP_ORIGIN}/`;
@@ -371,10 +446,20 @@ if (!hasLock) {
     app.setAppUserModelId("com.stkadj.desktop");
     if (!isDev) Menu.setApplicationMenu(null);
 
+    // Start the local API service first: the window checks it on load and must
+    // not open on a "Service offline" state.
+    apiService = createBackend({ app, log });
+    const backendReady = apiService.start().then((base) => {
+      apiBase = base;
+      console.log(`[desktop] api ${base || "offline"}`);
+    });
+
     try {
       if (!isDev) {
         installProtocolHandler();
-        await startEmbeddedServer();
+        await Promise.all([backendReady, startEmbeddedServer()]);
+      } else {
+        await backendReady;
       }
       registerIpc();
       createWindow();
@@ -396,6 +481,7 @@ app.on("window-all-closed", () => {
 
 app.on("before-quit", () => {
   if (stopWatching) stopWatching();
+  if (apiService) apiService.stop();
   if (serverProcess && serverProcess.exitCode === null) {
     try {
       serverProcess.kill();

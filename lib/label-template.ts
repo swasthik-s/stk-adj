@@ -255,6 +255,262 @@ export function starterTemplate(sizeId: string, name = "Market tag"): LabelTempl
   };
 }
 
+/** A hard-edged produce card: black brand bar, name and PLU row, price and origin row. */
+export function vegetableTemplate(width: number, height: number, name = "Vegetable card"): LabelTemplate {
+  const W = width;
+  const H = height;
+  const s = Math.min(W / 97, H / 92.3);
+  const ink = "#111111";
+  const muted = "#5b6472";
+  const headerH = Math.round(H * 0.15 * 10) / 10;
+  const footY = Math.round(H * 0.62 * 10) / 10;
+  const splitX = Math.round(W * 0.6 * 10) / 10;
+  const text = (patch: Partial<TemplateElement>) =>
+    baseElement({ kind: "text", color: ink, fontSize: 10 * s, ...patch });
+  const box = (patch: Partial<TemplateElement>) =>
+    baseElement({ kind: "box", borderWidth: 0, ...patch });
+
+  return {
+    id: templateId(),
+    name,
+    width: W,
+    height: H,
+    updatedAt: Date.now(),
+    elements: [
+      box({ x: 0, y: 0, w: W, h: H, background: "#ffffff" }),
+      box({ x: 0, y: 0, w: W, h: headerH, background: ink }),
+      text({
+        x: W * 0.04,
+        y: headerH * 0.24,
+        w: W * 0.92,
+        h: headerH * 0.55,
+        text: "{brand}",
+        fontSize: 14 * s,
+        bold: true,
+        uppercase: true,
+        align: "center",
+        color: "#ffffff",
+      }),
+      box({ x: splitX, y: headerH, w: 0.4, h: H - headerH, background: ink }),
+      text({
+        x: W * 0.035,
+        y: headerH + 1.6 * s,
+        w: splitX - W * 0.06,
+        h: 4 * s,
+        text: "PRODUCT NAME",
+        fontSize: 5.2 * s,
+        uppercase: true,
+        align: "center",
+        color: muted,
+      }),
+      text({
+        x: W * 0.03,
+        y: headerH + 6 * s,
+        w: splitX - W * 0.05,
+        h: footY - headerH - 8 * s,
+        text: "{name}",
+        fontSize: 16 * s,
+        bold: true,
+        uppercase: true,
+        align: "center",
+        color: ink,
+      }),
+      text({
+        x: splitX + W * 0.02,
+        y: headerH + 1.6 * s,
+        w: W - splitX - W * 0.05,
+        h: 4 * s,
+        text: "PLU NO.",
+        fontSize: 5.2 * s,
+        uppercase: true,
+        align: "center",
+        color: muted,
+      }),
+      text({
+        x: splitX + W * 0.02,
+        y: headerH + 6 * s,
+        w: W - splitX - W * 0.04,
+        h: (footY - headerH) * 0.5,
+        text: "{plu}",
+        fontSize: 15 * s,
+        bold: true,
+        align: "center",
+        color: ink,
+      }),
+      box({ x: 0, y: footY, w: W, h: 0.4, background: ink }),
+      text({
+        x: W * 0.035,
+        y: footY + 1.6 * s,
+        w: splitX - W * 0.06,
+        h: 4 * s,
+        text: "PRICE",
+        fontSize: 5.2 * s,
+        uppercase: true,
+        align: "center",
+        color: muted,
+      }),
+      text({
+        x: W * 0.03,
+        y: footY + 5.5 * s,
+        w: splitX - W * 0.05,
+        h: H - footY - 6.5 * s,
+        text: "{price}",
+        fontSize: 15 * s,
+        bold: true,
+        align: "center",
+        color: ink,
+      }),
+      text({
+        x: splitX + W * 0.02,
+        y: footY + 1.6 * s,
+        w: W - splitX - W * 0.05,
+        h: 4 * s,
+        text: "ORIGIN",
+        fontSize: 5.2 * s,
+        uppercase: true,
+        align: "center",
+        color: muted,
+      }),
+      text({
+        x: splitX + W * 0.02,
+        y: footY + 5.5 * s,
+        w: W - splitX - W * 0.04,
+        h: H - footY - 6.5 * s,
+        text: "{origin}",
+        fontSize: 12 * s,
+        bold: true,
+        align: "center",
+        color: ink,
+      }),
+      box({ x: 0, y: 0, w: W, h: H, borderColor: "#c9ccd2", borderWidth: 0.3 }),
+    ],
+  };
+}
+
+/** A price-led card: black block with name, PLU and a big price, then a white brand footer. */
+export function roasteryTemplate(width: number, height: number, name = "Roastery price"): LabelTemplate {
+  const W = width;
+  const H = height;
+  const s = Math.min(H / 92.3, W / 63.3);
+  const ink = "#0e0e0e";
+  const white = "#ffffff";
+  const blackH = Math.round(H * 0.745 * 10) / 10;
+  const footY = blackH;
+  const text = (patch: Partial<TemplateElement>) =>
+    baseElement({ kind: "text", color: ink, fontSize: 10 * s, ...patch });
+  const box = (patch: Partial<TemplateElement>) =>
+    baseElement({ kind: "box", borderWidth: 0, ...patch });
+
+  return {
+    id: templateId(),
+    name,
+    width: W,
+    height: H,
+    updatedAt: Date.now(),
+    elements: [
+      box({ x: 0, y: 0, w: W, h: H, background: white }),
+      box({ x: 0.8, y: 0.8, w: W - 1.6, h: blackH - 0.8, background: ink }),
+      text({
+        x: 1.6,
+        y: H * 0.035,
+        w: W - 3.2,
+        h: H * 0.12,
+        text: "{name}",
+        fontSize: 16 * s,
+        bold: true,
+        uppercase: true,
+        align: "center",
+        color: white,
+      }),
+      text({
+        x: 1.6,
+        y: H * 0.16,
+        w: W - 3.2,
+        h: H * 0.075,
+        text: "{plu}",
+        fontSize: 11 * s,
+        bold: true,
+        align: "center",
+        color: white,
+      }),
+      text({
+        x: W * 0.06,
+        y: H * 0.29,
+        w: W * 0.2,
+        h: H * 0.065,
+        text: "AED",
+        fontSize: 7.5 * s,
+        bold: true,
+        uppercase: true,
+        align: "left",
+        color: white,
+      }),
+      text({
+        x: W * 0.05,
+        y: H * 0.335,
+        w: W * 0.9,
+        h: H * 0.37,
+        text: "{price}",
+        fontSize: 28 * s,
+        bold: true,
+        align: "left",
+        color: white,
+      }),
+      box({ x: 0.8, y: footY, w: W - 1.6, h: 0.4, background: ink }),
+      baseElement({
+        kind: "logo",
+        x: W * 0.08,
+        y: footY + H * 0.03,
+        w: W * 0.24,
+        h: H * 0.15,
+      }),
+      text({
+        x: W * 0.36,
+        y: footY + H * 0.045,
+        w: W * 0.58,
+        h: H * 0.075,
+        text: "{brand}",
+        fontSize: 9 * s,
+        bold: true,
+        uppercase: true,
+        align: "left",
+        color: "#c1121f",
+      }),
+      text({
+        x: W * 0.36,
+        y: footY + H * 0.115,
+        w: W * 0.58,
+        h: H * 0.05,
+        text: "Trusted Market Since 1971",
+        fontSize: 4.4 * s,
+        uppercase: true,
+        align: "left",
+        color: "#4b5563",
+      }),
+      box({ x: 0, y: 0, w: W, h: H, borderColor: "#c9ccd2", borderWidth: 0.3 }),
+    ],
+  };
+}
+
+export type TemplatePresetId = "roastery" | "vegetable";
+
+/** The two starting styles. Each one names the A4 grid it is made for. */
+export const TEMPLATE_PRESETS: Array<{
+  id: TemplatePresetId;
+  label: string;
+  note: string;
+  layout: string;
+}> = [
+  { id: "roastery", label: "Roastery price", note: "Black block, big price · 9 per A4", layout: "3x3" },
+  { id: "vegetable", label: "Vegetable card", note: "Name, PLU, price rows · 6 per A4", layout: "2x3" },
+];
+
+/** Start a new design from a built-in style, at the given label size. */
+export function presetTemplate(id: TemplatePresetId, width: number, height: number, name?: string): LabelTemplate {
+  if (id === "roastery") return roasteryTemplate(width, height, name);
+  return vegetableTemplate(width, height, name);
+}
+
 function normalizeTemplate(value: unknown): LabelTemplate | null {
   if (!value || typeof value !== "object") return null;
   const raw = value as Partial<LabelTemplate>;

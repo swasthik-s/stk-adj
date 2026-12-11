@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { Download, Search } from "lucide-react";
 
-import { Pager, SeverityBadge, openModule, usePaged } from "@/components/catalogue-shared";
+import { NoDataEmpty, Pager, SeverityBadge, openModule, usePaged } from "@/components/catalogue-shared";
 import { EmptyState, SectionCard, StatCard } from "@/components/ui-kit";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -83,14 +83,7 @@ export default function RiskAnalyserWorkspace() {
         }
       >
         {store.items.length === 0 ? (
-          <EmptyState>
-            Import the masterlist first. The analyser needs cost, price, stock, sales and expiry data.
-            <span className="mt-2 block">
-              <Button size="sm" onClick={() => openModule("catalogue")}>
-                Open Catalogue
-              </Button>
-            </span>
-          </EmptyState>
+          <NoDataEmpty />
         ) : (
           <>
             <div className="flex flex-wrap items-center gap-2">

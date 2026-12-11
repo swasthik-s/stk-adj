@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import datetime
 import io
 import json
 import zipfile
@@ -12,15 +13,18 @@ from pathlib import Path
 from typing import Any
 
 import pandas as pd
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 
 BACKEND = Path(__file__).resolve().parent
 if str(BACKEND) not in sys.path:
     sys.path.insert(0, str(BACKEND))
 
-from core import catalogue, image_pipeline, image_search, item_templates, master_audit, matching_engine, negative_stock, pdf_pipeline, xlsx_template
+from core import catalogue, db_config, image_pipeline, image_search, item_templates, master_audit, matching_engine, negative_stock, pdf_pipeline, xlsx_template
+from core import migrate, mesh_http, node_identity
+from core.intel import VERIFIED_TYPES, Intel
 from core.mongo_store import MongoStore
+from core.pg_store import PgStore
 
 app = FastAPI(title="STK-ADJ API", version="2.0.0")
 
@@ -28,16 +32,115 @@ app = FastAPI(title="STK-ADJ API", version="2.0.0")
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 
 
-def get_store() -> MongoStore | None:
-    uri = os.getenv("MONGODB_URI", "").strip()
-    if not uri:
+# One client per connection string. The Database page can change it while the
+# service keeps running, so the cache is keyed by the address it was built for.
+_STORE: dict[str, Any] = {"key": None, "store": None}
+
+
+def open_store(uri: str, database: str) -> Any:
+    """One client for the current connection string, either database type."""
+    engine = db_config.engine(uri)
+    key = f"{engine}|{uri}|{database}"
+    if _STORE["key"] != key:
+        _STORE["key"] = key
+        _STORE["store"] = None
+        if uri:
+            try:
+                store = (PgStore(uri, timeout=10) if engine == "postgres"
+                         else MongoStore(uri, database, timeout_ms=3500))
+                store.ensure_indexes()
+                _STORE["store"] = store
+            except Exception:
+                _STORE["store"] = None
+    return _STORE["store"]
+
+
+def any_store() -> Any:
+    """Either database type: PostgreSQL holds items, MongoDB holds the archive."""
+    config = db_config.load()
+    if config["mode"] != "cloud" or not config["uri"]:
         return None
-    try:
-        store = MongoStore(uri, os.getenv("MONGODB_DATABASE", "stockadj"), timeout_ms=3500)
-        store.ensure_indexes()
-        return store
-    except Exception:
+    return open_store(config["uri"], config["database"])
+
+
+def get_store() -> Any:
+    """MongoDB only. The archive, settings and templates need MongoDB."""
+    config = db_config.load()
+    if config["mode"] != "cloud" or not config["uri"]:
         return None
+    if db_config.engine(config["uri"]) != "mongo":
+        return None
+    return any_store()
+
+
+def item_store() -> Any:
+    """The item master needs PostgreSQL. Mongo alone cannot hold it."""
+    config = db_config.load()
+    if config["mode"] == "offline" or not config["uri"]:
+        raise HTTPException(
+            503, "No database is set. Open Database and connect Supabase first.")
+    if db_config.engine(config["uri"]) != "postgres":
+        raise HTTPException(
+            422, "Saving items needs a PostgreSQL (Supabase) connection string.")
+    store = any_store()
+    if store is None:
+        raise HTTPException(
+            503, "The database connection failed. Check the connection string.")
+    return store
+
+
+def mask_uri(uri: str) -> str:
+    """Hide the password when the address is shown in a summary."""
+    if "://" not in uri:
+        return uri
+    head, tail = uri.split("://", 1)
+    if "@" not in tail:
+        return uri
+    credentials, host = tail.split("@", 1)
+    user = credentials.split(":", 1)[0]
+    return f"{head}://{user}:***@{host}"
+
+
+def database_state() -> dict[str, Any]:
+    config = db_config.load()
+    state: dict[str, Any] = {
+        "mode": config["mode"],
+        "uri": config["uri"],
+        "database": config["database"],
+        "connected": False,
+        "detail": "",
+        "stats": None,
+    }
+    if config["mode"] == "offline":
+        state["detail"] = (
+            "Offline. The app keeps its work on this PC and uses no database. "
+            "Archive, saved settings and report history need cloud storage."
+        )
+        return state
+    if not config["uri"]:
+        state["detail"] = "Add a database connection string to start saving records."
+        return state
+    state["engine"] = db_config.engine(config["uri"])
+    store = any_store()
+    if store is None:
+        state["detail"] = "The connection string is not valid. Check it and try again."
+        return state
+    ok, detail = store.check()
+    state["connected"] = bool(ok)
+    state["detail"] = detail
+    if ok:
+        try:
+            if state["engine"] == "postgres":
+                state["stats"] = {"items": store.count_items()}
+            else:
+                state["stats"] = {
+                    "runs": store.runs.estimated_document_count(),
+                    "batches": store.batches.estimated_document_count(),
+                    "templates": store.templates.estimated_document_count(),
+                }
+        except Exception:
+            state["stats"] = None
+    return state
 
 
 async def read_upload(file: UploadFile, allowed: set[str]) -> bytes:
@@ -105,12 +208,261 @@ def file_response(data: bytes, filename: str) -> Response:
 
 @app.get("/api/health")
 def health() -> dict[str, Any]:
-    store = get_store()
-    database = "not_configured"
-    if store is not None:
-        ok, _detail = store.check()
-        database = "connected" if ok else "unavailable"
-    return {"ok": True, "service": "stk-adj-api", "version": "2.0.0", "database": database}
+    state = database_state()
+    if state["mode"] == "offline":
+        database = "offline"
+    elif not state["uri"]:
+        database = "not_configured"
+    else:
+        database = "connected" if state["connected"] else "unavailable"
+    return {"ok": True, "service": "stk-adj-api", "version": "2.0.0", "database": database,
+            "mode": state["mode"]}
+
+
+@app.get("/api/database")
+def read_database() -> dict[str, Any]:
+    return database_state()
+
+
+@app.post("/api/database/test")
+def test_database(payload: dict[str, Any]) -> dict[str, Any]:
+    mode = str(payload.get("mode") or "cloud")
+    if mode == "offline":
+        return {"ok": True, "detail": "Offline needs no connection."}
+    uri = str(payload.get("uri") or "").strip()
+    name = str(payload.get("database") or "").strip() or "stockadj"
+    if not uri:
+        return {"ok": False, "detail": "Add the connection string first."}
+    try:
+        store = (PgStore(uri, timeout=10) if db_config.engine(uri) == "postgres"
+                 else MongoStore(uri, name, timeout_ms=5000))
+        ok, detail = store.check()
+        return {"ok": bool(ok), "detail": detail}
+    except Exception as exc:
+        return {"ok": False, "detail": f"{type(exc).__name__}: {exc}"}
+
+
+@app.put("/api/database")
+def write_database(payload: dict[str, Any]) -> dict[str, Any]:
+    mode = str(payload.get("mode") or "").strip().lower()
+    if mode not in db_config.MODES:
+        raise HTTPException(422, "Choose offline or cloud.")
+    uri = str(payload.get("uri") or "").strip()
+    name = str(payload.get("database") or "").strip() or "stockadj"
+    if mode == "cloud" and not uri:
+        raise HTTPException(422, "Add the database connection string.")
+    db_config.save({"mode": mode, "uri": uri, "database": name})
+    return database_state()
+
+
+@app.get("/api/items")
+def list_items() -> dict[str, Any]:
+    """The item master. `database` tells the browser whether this is real."""
+    config = db_config.load()
+    if config["mode"] == "offline" or not config["uri"]:
+        return {"ok": False, "database": "offline", "items": [],
+                "detail": "No database is set. Items stay on this PC."}
+    if db_config.engine(config["uri"]) != "postgres":
+        return {"ok": False, "database": "unsupported", "items": [],
+                "detail": "Items need a PostgreSQL (Supabase) connection string."}
+    store = any_store()
+    if store is None:
+        return {"ok": False, "database": "unavailable", "items": [],
+                "detail": "The database connection failed."}
+    try:
+        return {"ok": True, "database": "connected",
+                "items": store.load_items(), "detail": ""}
+    except Exception as exc:
+        raise HTTPException(
+            502, f"Could not read items: {type(exc).__name__}: {exc}") from exc
+
+
+@app.put("/api/items")
+def write_items(payload: dict[str, Any]) -> dict[str, Any]:
+    """Save the full item list. Rows that are gone from the list are removed."""
+    items = payload.get("items")
+    if not isinstance(items, list):
+        raise HTTPException(422, "Send the items as a list.")
+    try:
+        saved = item_store().replace_items(items)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            502, f"Could not save items: {type(exc).__name__}: {exc}") from exc
+    return {"ok": True, "saved": saved}
+
+
+@app.post("/api/items")
+def add_items(payload: dict[str, Any]) -> dict[str, Any]:
+    """Add or change some items, and keep every other row as it is."""
+    items = payload.get("items")
+    if not isinstance(items, list):
+        raise HTTPException(422, "Send the items as a list.")
+    try:
+        saved = item_store().upsert_items(items)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            502, f"Could not save items: {type(exc).__name__}: {exc}") from exc
+    return {"ok": True, "saved": saved}
+
+
+@app.delete("/api/items/{item_id}")
+def delete_item(item_id: str) -> dict[str, Any]:
+    try:
+        return {"ok": True, "deleted": item_store().delete_item(item_id)}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            502, f"Could not delete the item: {type(exc).__name__}: {exc}") from exc
+
+
+# ---------- Inventory intelligence ----------
+# Every route here reads the Supabase tables named in backend/migrations.
+# When a table is missing the route says which one, and the screen warns.
+
+def intel() -> Intel:
+    config = db_config.load()
+    if config["mode"] == "offline" or not config["uri"]:
+        raise HTTPException(503, "No database is set. Open Database and connect Supabase first.")
+    if db_config.engine(config["uri"]) != "postgres":
+        raise HTTPException(422, "Inventory intelligence needs a PostgreSQL (Supabase) connection string.")
+    return Intel(config["uri"])
+
+
+def intel_call(action, *args, **kwargs):
+    """Run one query and turn a missing table into a clear 503."""
+    try:
+        return action(*args, **kwargs)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        name = type(exc).__name__
+        if name in {"UndefinedTable", "UndefinedColumn"}:
+            raise HTTPException(
+                503,
+                "The Stox tables are not in Supabase yet. Open System health and apply the Stox migration.",
+            ) from exc
+        raise HTTPException(502, f"The database query failed: {name}: {exc}") from exc
+
+
+@app.get("/api/intel/status")
+def intel_status() -> dict[str, Any]:
+    return intel_call(intel().status)
+
+
+@app.post("/api/intel/migrate")
+def intel_migrate() -> dict[str, Any]:
+    config = db_config.load()
+    if config["mode"] == "offline" or not config["uri"]:
+        raise HTTPException(503, "No database is set. Open Database and connect Supabase first.")
+    if db_config.engine(config["uri"]) != "postgres":
+        raise HTTPException(422, "The migration needs a PostgreSQL (Supabase) connection string.")
+    return intel_call(migrate.apply, config["uri"])
+
+
+@app.get("/api/intel/branches")
+def intel_branches() -> list[dict[str, Any]]:
+    return intel_call(intel().branches)
+
+
+@app.get("/api/intel/verified-types")
+def intel_verified_types() -> dict[str, Any]:
+    return {"types": VERIFIED_TYPES}
+
+
+@app.get("/api/intel/items")
+def intel_items(q: str = "", page: int = 1, size: int = 50, missing: str = "") -> dict[str, Any]:
+    return intel_call(intel().items, q, page, size, missing)
+
+
+@app.get("/api/intel/barcodes")
+def intel_barcodes(q: str = "", page: int = 1, size: int = 50) -> dict[str, Any]:
+    return intel_call(intel().barcodes, q, page, size)
+
+
+@app.get("/api/intel/items/{item_key}")
+def intel_item(item_key: str) -> dict[str, Any]:
+    result = intel_call(intel().item_profile, item_key)
+    if result is None:
+        raise HTTPException(404, "This item is not in the product master.")
+    return result
+
+
+@app.get("/api/intel/movements")
+def intel_movements(txn_type: str = "", branch: str = "", since: str = "",
+                    until: str = "", q: str = "", page: int = 1, size: int = 50) -> dict[str, Any]:
+    return intel_call(intel().movements, txn_type, branch, since, until, q, page, size)
+
+
+@app.get("/api/intel/reconciliation")
+def intel_reconciliation(report_date: str = "", branch: str = "", page: int = 1,
+                         size: int = 100, status: str = "", q: str = "") -> dict[str, Any]:
+    day = report_date.strip() or datetime.date.today().isoformat()
+    if not branch.strip():
+        return {"summary": {"lines": 0, "matched": 0, "variance": 0, "incomplete": 0,
+                            "variance_value": 0, "variance_units": 0},
+                "total": 0, "page": 1, "size": size, "rows": [],
+                "report_date": day, "branch_code": "",
+                "detail": "Choose a branch. The reconciliation compares one branch for one day."}
+    result = intel_call(intel().reconciliation_preview, day, branch, page, size, status, q)
+    if result["summary"]["lines"] == 0:
+        result["detail"] = (
+            "No stock snapshot or transaction exists for this branch and day, "
+            "so there is nothing to reconcile."
+        )
+    return result
+
+
+@app.post("/api/intel/reconciliation/run")
+def intel_reconciliation_run(payload: dict[str, Any]) -> dict[str, Any]:
+    day = str(payload.get("report_date") or "").strip() or datetime.date.today().isoformat()
+    branch = str(payload.get("branch") or "").strip()
+    if not branch:
+        raise HTTPException(422, "Choose a branch first.")
+    result = intel_call(intel().run_reconciliation, day, branch)
+    if int(result.get("summary", {}).get("lines") or 0) > 0:
+        # The run is committed. Copy the fact to the node event log when this
+        # PC is a mesh node; an unconfigured node sends nothing.
+        mesh_note("reconciliation", result["id"], "saved", {
+            "report_date": result.get("report_date"),
+            "branch_code": result.get("branch_code"),
+            "summary": result.get("summary"),
+        }, document_id=f"recon:{branch}:{day}", document_version=1)
+    return result
+
+
+@app.get("/api/intel/reconciliation/runs")
+def intel_reconciliation_runs(page: int = 1, size: int = 25) -> dict[str, Any]:
+    return intel_call(intel().runs, page, size)
+
+
+@app.get("/api/intel/reconciliation/runs/{run_id}")
+def intel_reconciliation_run_lines(run_id: str, status: str = "", q: str = "",
+                                   page: int = 1, size: int = 100) -> dict[str, Any]:
+    return intel_call(intel().run_lines, run_id, status, q, page, size)
+
+
+@app.post("/api/intel/detect")
+def intel_detect() -> dict[str, Any]:
+    return intel_call(intel().detect)
+
+
+@app.get("/api/intel/issues")
+def intel_issues(kind: str = "", code: str = "", branch: str = "", q: str = "",
+                 page: int = 1, size: int = 50) -> dict[str, Any]:
+    return intel_call(intel().issues, kind, code, branch, q, page, size)
+
+
+@app.get("/api/intel/report")
+def intel_report(kind: str = "daily-reconciliation", branch: str = "",
+                 limit: int = 500) -> dict[str, Any]:
+    if kind not in Intel.REPORT_KINDS:
+        raise HTTPException(422, f"Unknown report: {kind}")
+    return intel_call(intel().report, kind, branch, limit)
 
 
 @app.post("/api/converters/pdf")
@@ -928,3 +1280,695 @@ def prune_storage(payload: dict[str, Any]) -> dict[str, Any]:
     if store is None: raise HTTPException(503, "MongoDB is not configured or unavailable.")
     return {"deleted": store.prune_all()}
 
+
+
+# ---------- Distributed node network ----------
+# One node is this PC's own database and its own signed event log. The four
+# inbound routes are for peers only: each one checks the request signature
+# before it reads the body. Without node settings every route says which keys
+# are missing, and nothing is invented.
+
+MAX_ENVELOPES = 500
+
+
+def mesh_node() -> "mesh_http.Node":
+    try:
+        return mesh_http.Node.load()
+    except mesh_http.NotConfigured as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+def node_peers(node: "mesh_http.Node") -> set[str]:
+    return {str(peer["id"]) for peer in node.peers}
+
+
+async def signed_peer(request: Request, node: "mesh_http.Node"):
+    """Check the caller's node signature on the exact bytes we received."""
+    raw = await request.body()
+    try:
+        peer = mesh_http.check_request(
+            node.key,
+            dict(request.headers),
+            request.url.path,
+            raw,
+            trust=mesh_http.trust_store(node.keys),
+        )
+    except mesh_http.PeerAuthError as exc:
+        raise HTTPException(401, str(exc)) from exc
+    if peer != node.node_id and peer not in node_peers(node):
+        raise HTTPException(403, f"Node {peer} is not in the peer list of {node.node_id}.")
+    return peer, raw
+
+
+@app.get("/api/mesh/status")
+def mesh_status() -> dict[str, Any]:
+    try:
+        return mesh_node().status()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(502, f"The node database failed: {type(exc).__name__}: {exc}") from exc
+
+
+@app.post("/api/mesh/append")
+def mesh_append(payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        return mesh_node().append(payload)
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(502, f"The event was not saved: {type(exc).__name__}: {exc}") from exc
+
+
+@app.post("/api/mesh/push")
+def mesh_push(payload: dict[str, Any]) -> dict[str, Any]:
+    peer = payload.get("peer")
+    relay = payload.get("relay")
+    try:
+        return mesh_node().push(str(peer) if peer else None, str(relay) if relay else None)
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(502, f"The push failed: {type(exc).__name__}: {exc}") from exc
+
+
+@app.post("/api/mesh/catch-up")
+def mesh_catch_up(payload: dict[str, Any]) -> dict[str, Any]:
+    peer = str(payload.get("peer") or "").strip()
+    if not peer:
+        raise HTTPException(422, "Choose the peer to recover from.")
+    try:
+        return mesh_node().catch_up(peer)
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except ConnectionError as exc:
+        raise HTTPException(504, str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(502, f"The recovery failed: {type(exc).__name__}: {exc}") from exc
+
+
+@app.get("/api/mesh/events")
+def mesh_events(origin: str | None = None, since_seq: int = 0, limit: int = 200) -> dict[str, Any]:
+    node = mesh_node()
+    mesh = node.mesh()
+    try:
+        rows = mesh.events(origin=origin, since_seq=since_seq, limit=max(1, min(limit, 1000)))
+        return {"items": rows, "total": mesh.event_count(origin)}
+    finally:
+        mesh.close()
+
+
+@app.post("/api/mesh/export")
+async def mesh_export(request: Request) -> dict[str, Any]:
+    node = mesh_node()
+    peer, raw = await signed_peer(request, node)
+    try:
+        body = json.loads(raw or b"{}")
+    except json.JSONDecodeError as exc:
+        raise HTTPException(422, "The request body is not JSON.") from exc
+    mesh = node.mesh()
+    try:
+        events = mesh.peer_export(body.get("since") or {}, requester=peer)
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    finally:
+        mesh.close()
+    return {"ok": True, "node": node.node_id, "events": events}
+
+
+@app.post("/api/mesh/inbound")
+async def mesh_inbound(request: Request) -> dict[str, Any]:
+    node = mesh_node()
+    peer, raw = await signed_peer(request, node)
+    try:
+        body = json.loads(raw or b"{}")
+    except json.JSONDecodeError as exc:
+        raise HTTPException(422, "The request body is not JSON.") from exc
+    envelopes = body.get("envelopes")
+    if not isinstance(envelopes, list) or not envelopes:
+        raise HTTPException(422, "No envelopes in this batch.")
+    if len(envelopes) > MAX_ENVELOPES:
+        raise HTTPException(413, f"Send at most {MAX_ENVELOPES} envelopes per batch.")
+    destination = str(body.get("destination") or node.node_id)
+    if destination != node.node_id:
+        # Relay: forward the same signed envelopes. No new event is written here.
+        try:
+            result = node.relay(envelopes, destination)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return {"relayed": True, "destination": destination, "from": peer, **result}
+    result = node.receive(envelopes, from_peer=peer)
+    return {"relayed": False, **result}
+
+
+
+# ---------- ERP: procurement, match, finance, users ----------
+# These routes read and write the tables in backend/migrations/003_erp.sql.
+# A write needs a signed-in user once at least one account exists. The very
+# first account may be created without one, which is how a new node is set up.
+
+from core.erp import ERP as ErpEngine  # noqa: E402
+
+
+def erp_client() -> ErpEngine:
+    config = db_config.load()
+    if config["mode"] == "offline" or not config["uri"]:
+        raise HTTPException(503, "No database is set. Open Database and connect Supabase first.")
+    if db_config.engine(config["uri"]) != "postgres":
+        raise HTTPException(422, "Procurement and finance need a PostgreSQL (Supabase) connection string.")
+    return ErpEngine(config["uri"])
+
+
+def erp_call(action, *args, **kwargs):
+    """Turn a missing table into a clear 503 and a rule breach into 422."""
+    try:
+        return action(*args, **kwargs)
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except Exception as exc:
+        name = type(exc).__name__
+        if name in {"UndefinedTable", "UndefinedColumn", "OperationalError"}:
+            raise HTTPException(
+                503,
+                "The ERP tables are not in Supabase yet. Open System health and apply the Stox migration.",
+            ) from exc
+        raise HTTPException(502, f"The ERP query failed: {name}: {exc}") from exc
+
+
+def erp_actor(request: Request) -> dict[str, Any] | None:
+    token = request.headers.get("x-stox-token", "").strip()
+    if not token:
+        return None
+    try:
+        return erp_client().session(token)
+    except HTTPException:
+        return None
+
+
+def erp_guard(request: Request, roles: tuple[str, ...] = ("admin", "manager")) -> dict[str, Any]:
+    """Writes need a role. Before the first account exists, setup is open."""
+    client = erp_client()
+    try:
+        row = client._one("select count(*) as n from stox_users")
+    except Exception as exc:
+        raise HTTPException(
+            503,
+            "The ERP tables are not in Supabase yet. Open System health and apply the Stox migration.",
+        ) from exc
+    count = int((row or {}).get("n") or 0)
+    if count == 0:
+        return {"username": "setup", "role": "admin", "display_name": "Setup"}
+    actor = erp_actor(request)
+    if actor is None:
+        raise HTTPException(401, "Sign in to change ERP records.")
+    if actor["role"] != "admin" and actor["role"] not in roles:
+        raise HTTPException(403, f"The {actor['role']} role is not allowed to do this.")
+    return actor
+
+
+def mesh_note(entity: str, entity_id: str, event_type: str, payload: dict[str, Any],
+              document_id: str | None = None, document_version: int | None = 1) -> None:
+    """Copy an approved fact into the node event log when this PC is a node.
+
+    A node that is not configured sends nothing. This never blocks the ERP
+    write: the local row is already committed before this runs.
+    """
+    try:
+        node = mesh_http.Node.load()
+        node.append({
+            "entity": entity,
+            "entity_id": entity_id,
+            "event_type": event_type,
+            "payload": payload,
+            "document_id": document_id or entity_id,
+            "document_version": document_version,
+        })
+    except Exception:
+        return
+
+
+def _actor_name(actor: dict[str, Any] | None) -> str | None:
+    return None if actor is None else str(actor.get("username") or "setup")
+
+
+@app.get("/api/erp/status")
+def erp_status() -> dict[str, Any]:
+    return erp_call(erp_client().status)
+
+
+@app.get("/api/erp/suppliers")
+def erp_suppliers(q: str = "") -> dict[str, Any]:
+    rows = erp_call(erp_client().suppliers, q)
+    return {"rows": rows, "total": len(rows)}
+
+
+@app.post("/api/erp/suppliers")
+def erp_save_supplier(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    actor = erp_guard(request)
+    return erp_call(erp_client().save_supplier, payload, _actor_name(actor))
+
+
+@app.get("/api/erp/orders")
+def erp_orders(status: str = "", q: str = "") -> dict[str, Any]:
+    return erp_call(erp_client().orders, status, q)
+
+
+@app.post("/api/erp/orders")
+def erp_create_order(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    actor = erp_guard(request)
+    return erp_call(erp_client().create_order, payload, _actor_name(actor))
+
+
+@app.get("/api/erp/orders/{po_id}")
+def erp_order(po_id: str) -> dict[str, Any]:
+    return erp_call(erp_client().order, po_id)
+
+
+@app.post("/api/erp/orders/{po_id}/status")
+def erp_order_status(po_id: str, payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    actor = erp_guard(request)
+    result = erp_call(erp_client().set_order_status, po_id, payload.get("status"), _actor_name(actor))
+    if result.get("status") == "approved":
+        mesh_note("purchase_order", po_id, "approved", {
+            "po_number": result.get("po_number"),
+            "branch_code": result.get("branch_code"),
+            "supplier_id": result.get("supplier_id"),
+            "total_value": result.get("total_value"),
+        }, document_id=result.get("po_number"), document_version=1)
+    return result
+
+
+@app.post("/api/erp/orders/{po_id}/grn")
+def erp_create_grn(po_id: str, payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    actor = erp_guard(request)
+    body = {**payload, "po_id": po_id}
+    result = erp_call(erp_client().create_grn, body, _actor_name(actor))
+    latest = (result.get("grns") or [{}])[-1]
+    mesh_note("grn", latest.get("id") or po_id, "received", {
+        "grn_number": latest.get("grn_number"),
+        "po_id": po_id,
+        "branch_code": result.get("branch_code"),
+        "supplier_id": result.get("supplier_id"),
+    }, document_id=latest.get("grn_number") or po_id, document_version=1)
+    return result
+
+
+@app.post("/api/erp/orders/{po_id}/match")
+def erp_match(po_id: str, request: Request) -> dict[str, Any]:
+    actor = erp_guard(request)
+    return erp_call(erp_client().match, po_id, _actor_name(actor))
+
+
+@app.get("/api/erp/invoices")
+def erp_invoices(status: str = "", q: str = "") -> dict[str, Any]:
+    return erp_call(erp_client().invoices, status, q)
+
+
+@app.post("/api/erp/invoices")
+def erp_create_invoice(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    actor = erp_guard(request)
+    return erp_call(erp_client().create_invoice, payload, _actor_name(actor))
+
+
+@app.get("/api/erp/matches")
+def erp_matches(po_id: str = "") -> dict[str, Any]:
+    rows = erp_call(erp_client().matches, po_id)
+    return {"rows": rows, "total": len(rows)}
+
+
+@app.get("/api/erp/payments")
+def erp_payments() -> dict[str, Any]:
+    rows = erp_call(erp_client().payments)
+    return {"rows": rows, "total": len(rows)}
+
+
+@app.post("/api/erp/payments")
+def erp_create_payment(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    actor = erp_guard(request)
+    return erp_call(erp_client().create_payment, payload, _actor_name(actor))
+
+
+@app.get("/api/erp/ledger")
+def erp_ledger() -> dict[str, Any]:
+    return erp_call(erp_client().ledger)
+
+
+@app.get("/api/erp/summary")
+def erp_summary() -> dict[str, Any]:
+    return erp_call(erp_client().summary)
+
+
+@app.get("/api/erp/users")
+def erp_users() -> dict[str, Any]:
+    rows = erp_call(erp_client().users)
+    return {"rows": rows, "total": len(rows)}
+
+
+@app.post("/api/erp/users")
+def erp_create_user(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    actor = erp_guard(request, ("admin",))
+    return erp_call(erp_client().create_user, payload, _actor_name(actor))
+
+
+@app.patch("/api/erp/users/{user_id}")
+def erp_set_user(user_id: str, payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    actor = erp_guard(request, ("admin",))
+    return erp_call(erp_client().set_user, user_id, payload, _actor_name(actor))
+
+
+@app.post("/api/erp/login")
+def erp_login(payload: dict[str, Any]) -> dict[str, Any]:
+    return erp_call(erp_client().login, payload.get("username", ""), payload.get("password", ""))
+
+
+@app.post("/api/erp/logout")
+def erp_logout(request: Request) -> dict[str, Any]:
+    token = request.headers.get("x-stox-token", "").strip()
+    return erp_call(erp_client().logout, token)
+
+
+@app.get("/api/erp/me")
+def erp_me(request: Request) -> dict[str, Any]:
+    actor = erp_actor(request)
+    if actor is None:
+        raise HTTPException(401, "Not signed in.")
+    return actor
+
+
+@app.get("/api/mesh/identity")
+def mesh_identity() -> dict[str, Any]:
+    """The cluster CA, this node's certificate and every trusted peer certificate."""
+    node_id = (os.getenv("STOX_NODE_ID") or "").strip() or None
+    folder = node_identity.keys_folder()
+    return node_identity.identity_status(folder, node_id)
+
+
+def identity_guard(request: Request) -> dict[str, Any]:
+    """Certificate work needs an administrator once an account exists.
+
+    A node with no ERP tables yet is still being set up, so the first
+    certificate may be created there. No business row is touched here.
+    """
+    try:
+        return erp_guard(request, ("admin",))
+    except HTTPException as exc:
+        if exc.status_code == 503:
+            return {"username": "setup", "role": "admin", "display_name": "Setup"}
+        raise
+
+
+@app.post("/api/mesh/identity")
+def mesh_identity_write(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    """Create the CA, issue this node's certificate, or revoke a certificate."""
+    actor = identity_guard(request)
+    action = str(payload.get("action") or "").strip()
+    folder = node_identity.keys_folder()
+    try:
+        if action == "ca":
+            result = node_identity.create_ca(folder)
+        elif action == "node":
+            node_id = str(payload.get("node_id") or os.getenv("STOX_NODE_ID") or "").strip()
+            result = node_identity.issue_node(
+                folder, node_id, [str(item) for item in payload.get("hosts") or []]
+            )
+        elif action == "revoke":
+            result = node_identity.revoke(
+                folder, str(payload.get("fingerprint") or ""),
+                str(payload.get("reason") or ""),
+            )
+        else:
+            raise HTTPException(422, "Action must be ca, node or revoke.")
+    except node_identity.IdentityError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(500, f"The key folder could not be written: {exc}") from exc
+    result["actor"] = actor.get("username")
+    result["identity"] = node_identity.identity_status(
+        folder, (os.getenv("STOX_NODE_ID") or "").strip() or None
+    )
+    return result
+
+
+# ---------- ERP: warehouse, chart of accounts, people, production, assets, CRM ----------
+
+from core.ops import Ops as OpsEngine  # noqa: E402
+
+
+def ops_client() -> OpsEngine:
+    config = db_config.load()
+    if config["mode"] == "offline" or not config["uri"]:
+        raise HTTPException(503, "No database is set. Open Database and connect Supabase first.")
+    if db_config.engine(config["uri"]) != "postgres":
+        raise HTTPException(422, "The ERP modules need a PostgreSQL (Supabase) connection string.")
+    return OpsEngine(config["uri"])
+
+
+@app.get("/api/ops/status")
+def ops_status() -> dict[str, Any]:
+    return erp_call(ops_client().status)
+
+
+@app.get("/api/ops/bins")
+def ops_bins(branch: str = "") -> dict[str, Any]:
+    rows = erp_call(ops_client().bins, branch)
+    return {"rows": rows, "total": len(rows)}
+
+
+@app.post("/api/ops/bins")
+def ops_save_bin(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    actor = erp_guard(request)
+    return erp_call(ops_client().save_bin, payload, _actor_name(actor))
+
+
+@app.get("/api/ops/bin-stock")
+def ops_bin_stock(branch: str = "") -> dict[str, Any]:
+    rows = erp_call(ops_client().bin_stock, branch)
+    return {"rows": rows, "total": len(rows)}
+
+
+@app.get("/api/ops/receipts")
+def ops_receipts(branch: str = "") -> dict[str, Any]:
+    rows = erp_call(ops_client().receipts, branch)
+    return {"rows": rows, "total": len(rows)}
+
+
+@app.get("/api/ops/putaway")
+def ops_putaway(branch: str = "") -> dict[str, Any]:
+    rows = erp_call(ops_client().putaway, branch)
+    return {"rows": rows, "total": len(rows)}
+
+
+@app.post("/api/ops/putaway")
+def ops_put_away(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    actor = erp_guard(request)
+    result = erp_call(ops_client().put_away, payload, _actor_name(actor))
+    mesh_note("putaway", str(payload.get("grn_id") or ""), "put_away",
+              {"bin_code": result.get("bin_code"), "qty": result.get("qty")},
+              document_id=str(payload.get("grn_id") or ""), document_version=1)
+    return result
+
+
+@app.get("/api/ops/counts")
+def ops_counts(branch: str = "") -> dict[str, Any]:
+    rows = erp_call(ops_client().counts, branch)
+    return {"rows": rows, "total": len(rows)}
+
+
+@app.post("/api/ops/counts")
+def ops_create_count(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    actor = erp_guard(request)
+    result = erp_call(ops_client().create_count, payload, _actor_name(actor))
+    mesh_note("stock_count", result.get("id") or "", "posted", {
+        "count_number": result.get("count_number"),
+        "branch_code": result.get("branch_code"),
+        "variance_lines": result.get("variance_lines"),
+    }, document_id=result.get("count_number"), document_version=1)
+    return result
+
+
+@app.get("/api/ops/returns")
+def ops_returns() -> dict[str, Any]:
+    rows = erp_call(ops_client().supplier_returns)
+    return {"rows": rows, "total": len(rows)}
+
+
+@app.post("/api/ops/returns")
+def ops_create_return(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    actor = erp_guard(request)
+    result = erp_call(ops_client().create_supplier_return, payload, _actor_name(actor))
+    mesh_note("supplier_return", result.get("id") or "", "returned", {
+        "return_number": result.get("return_number"),
+        "qty": result.get("qty"),
+        "value": result.get("value"),
+    }, document_id=result.get("return_number"), document_version=1)
+    return result
+
+
+@app.get("/api/ops/accounts")
+def ops_accounts() -> dict[str, Any]:
+    rows = erp_call(ops_client().accounts)
+    return {"rows": rows, "total": len(rows)}
+
+
+@app.post("/api/ops/accounts")
+def ops_save_account(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    actor = erp_guard(request)
+    return erp_call(ops_client().save_account, payload, _actor_name(actor))
+
+
+@app.get("/api/ops/periods")
+def ops_periods() -> dict[str, Any]:
+    return erp_call(ops_client().periods)
+
+
+@app.post("/api/ops/periods")
+def ops_lock_period(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    actor = erp_guard(request)
+    return erp_call(ops_client().set_period, payload, _actor_name(actor))
+
+
+@app.get("/api/ops/employees")
+def ops_employees(status: str = "") -> dict[str, Any]:
+    rows = erp_call(ops_client().employees, status)
+    return {"rows": rows, "total": len(rows)}
+
+
+@app.post("/api/ops/employees")
+def ops_save_employee(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    actor = erp_guard(request)
+    return erp_call(ops_client().save_employee, payload, _actor_name(actor))
+
+
+@app.get("/api/ops/leave")
+def ops_leave(employee_id: str = "", status: str = "") -> dict[str, Any]:
+    rows = erp_call(ops_client().leave, employee_id, status)
+    return {"rows": rows, "total": len(rows)}
+
+
+@app.post("/api/ops/leave")
+def ops_request_leave(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    actor = erp_guard(request)
+    return erp_call(ops_client().request_leave, payload, _actor_name(actor))
+
+
+@app.patch("/api/ops/leave/{leave_id}")
+def ops_set_leave(leave_id: str, payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    actor = erp_guard(request)
+    return erp_call(ops_client().set_leave, leave_id, payload, _actor_name(actor))
+
+
+@app.get("/api/ops/boms")
+def ops_boms() -> dict[str, Any]:
+    rows = erp_call(ops_client().boms)
+    return {"rows": rows, "total": len(rows)}
+
+
+@app.post("/api/ops/boms")
+def ops_save_bom(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    actor = erp_guard(request)
+    return erp_call(ops_client().save_bom, payload, _actor_name(actor))
+
+
+@app.get("/api/ops/production")
+def ops_production_orders(status: str = "") -> dict[str, Any]:
+    rows = erp_call(ops_client().production_orders, status)
+    return {"rows": rows, "total": len(rows)}
+
+
+@app.post("/api/ops/production")
+def ops_create_production(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    actor = erp_guard(request)
+    return erp_call(ops_client().create_production_order, payload, _actor_name(actor))
+
+
+@app.get("/api/ops/production/{order_id}")
+def ops_production_order(order_id: str) -> dict[str, Any]:
+    return erp_call(ops_client().production, order_id)
+
+
+@app.post("/api/ops/production/{order_id}/complete")
+def ops_complete_production(order_id: str, payload: dict[str, Any],
+                             request: Request) -> dict[str, Any]:
+    actor = erp_guard(request)
+    result = erp_call(ops_client().complete_production, order_id, payload, _actor_name(actor))
+    mesh_note("production_order", order_id, "produced", {
+        "order_number": result.get("order_number"),
+        "qty_produced": result.get("qty_produced"),
+        "status": result.get("status"),
+    }, document_id=result.get("order_number"), document_version=1)
+    return result
+
+
+@app.patch("/api/ops/production/{order_id}")
+def ops_set_production(order_id: str, payload: dict[str, Any],
+                       request: Request) -> dict[str, Any]:
+    actor = erp_guard(request)
+    return erp_call(ops_client().set_production_status, order_id, payload,
+                    _actor_name(actor))
+
+
+@app.get("/api/ops/assets")
+def ops_assets(branch: str = "") -> dict[str, Any]:
+    rows = erp_call(ops_client().assets, branch)
+    return {"rows": rows, "total": len(rows)}
+
+
+@app.post("/api/ops/assets")
+def ops_save_asset(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    actor = erp_guard(request)
+    return erp_call(ops_client().save_asset, payload, _actor_name(actor))
+
+
+@app.post("/api/ops/assets/depreciate")
+def ops_depreciate(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    actor = erp_guard(request)
+    result = erp_call(ops_client().depreciate, payload, _actor_name(actor))
+    mesh_note("depreciation", result.get("period") or "", "posted", {
+        "period": result.get("period"), "total": result.get("total"),
+        "assets": len(result.get("posted") or []),
+    }, document_id=f"DEP-{result.get('period')}", document_version=1)
+    return result
+
+
+@app.get("/api/ops/depreciation")
+def ops_depreciation(period: str = "") -> dict[str, Any]:
+    rows = erp_call(ops_client().depreciation, period)
+    return {"rows": rows, "total": len(rows)}
+
+
+@app.get("/api/ops/customers")
+def ops_customers(q: str = "") -> dict[str, Any]:
+    rows = erp_call(ops_client().customers, q)
+    return {"rows": rows, "total": len(rows)}
+
+
+@app.post("/api/ops/customers")
+def ops_save_customer(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    actor = erp_guard(request)
+    return erp_call(ops_client().save_customer, payload, _actor_name(actor))
+
+
+@app.get("/api/ops/activities")
+def ops_activities(customer_id: str = "") -> dict[str, Any]:
+    rows = erp_call(ops_client().activities, customer_id)
+    return {"rows": rows, "total": len(rows)}
+
+
+@app.post("/api/ops/activities")
+def ops_log_activity(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    actor = erp_guard(request)
+    return erp_call(ops_client().log_activity, payload, _actor_name(actor))
+
+
+@app.on_event("startup")
+def _start_node_sync() -> None:
+    """Start the automatic sync timer when STOX_SYNC_SECONDS is set."""
+    mesh_http.start_scheduler()

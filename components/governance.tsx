@@ -49,7 +49,7 @@ export default function GovernanceWorkspace() {
   return (
     <div className="space-y-4">
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard label="Items" value={store.items.length.toLocaleString()} note={store.sourceName || "No import yet"} />
+        <StatCard label="Items" value={store.items.length.toLocaleString()} note={store.sourceName || "No data yet"} />
         <StatCard label="Approval requests" value={store.approvals.length.toLocaleString()} note={`${store.approvals.filter((entry) => entry.status === "Pending").length} pending`} />
         <StatCard label="Audit events" value={store.audit.length.toLocaleString()} note="Kept on this computer" />
         <StatCard label="Role" value={store.role} note={canApprove ? "Can approve changes" : "Can request only"} />

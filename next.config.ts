@@ -7,6 +7,12 @@ const desktopBuild = process.env.STK_DESKTOP_BUILD === "1";
 const nextConfig: NextConfig = {
   poweredByHeader: false,
   reactStrictMode: true,
+  // No framework badge: the app must look like a desktop program.
+  devIndicators: false,
+  // Local dev runs on 127.0.0.1. Next blocks its own dev scripts (HMR and the
+  // client runtime) from that host unless it is listed, which leaves the page
+  // as static HTML with no working UI.
+  allowedDevOrigins: ["127.0.0.1", "localhost"],
   // The Electron host runs the bundled Next server, so the desktop build emits
   // a standalone server. Vercel builds are untouched (output stays undefined).
   output: desktopBuild ? "standalone" : undefined,

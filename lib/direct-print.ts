@@ -92,6 +92,12 @@ export type DirectPrinter = {
   isOpen: () => boolean;
   /** Write the exact ZPL string to the device as UTF-8 bytes. */
   write: (zpl: string, onProgress?: ProgressHandler) => Promise<TransmissionResult>;
+  /**
+   * Send a query and collect the printer's answer. Only present when the
+   * connection can read: WebUSB needs a bulk IN endpoint, Web Serial reads the
+   * port. A Windows spooler job has no answer path.
+   */
+  read?: (query: string, options?: { timeoutMs?: number }) => Promise<string>;
   /** Release the interface / close the port. Safe to call twice. */
   close: () => Promise<void>;
 };
@@ -163,6 +169,11 @@ type UsbTransferResult = {
   bytesWritten?: number;
 };
 
+type UsbTransferInResult = {
+  status: "ok" | "stall" | "babble";
+  data?: DataView;
+};
+
 export type UsbDeviceLike = {
   vendorId: number;
   productId: number;
@@ -179,6 +190,7 @@ export type UsbDeviceLike = {
   releaseInterface: (interfaceNumber: number) => Promise<void>;
   selectAlternateInterface: (interfaceNumber: number, alternateSetting: number) => Promise<void>;
   transferOut: (endpointNumber: number, data: Uint8Array) => Promise<UsbTransferResult>;
+  transferIn?: (endpointNumber: number, length: number) => Promise<UsbTransferInResult>;
   addEventListener: (type: "disconnect", listener: () => void) => void;
 };
 
@@ -446,6 +458,75 @@ function encodeZpl(zpl: string) {
   return bytes;
 }
 
+/** Stop reading when the printer sends the end-of-text marker (ETX). */
+const ETX = "\x03";
+
+function sleep(ms: number) {
+  return new Promise<void>((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Read whatever the printer sends back until the timeout or the end marker.
+ * transferIn() has no timeout of its own, so each read is raced with one.
+ */
+async function readUsbAnswer(
+  device: UsbDeviceLike,
+  endpointNumber: number,
+  timeoutMs: number,
+): Promise<string> {
+  const transferIn = device.transferIn;
+  if (!transferIn) return "";
+  const decoder = new TextDecoder();
+  let text = "";
+  const deadline = Date.now() + Math.max(200, timeoutMs);
+  while (Date.now() < deadline) {
+    const wait = Math.max(80, deadline - Date.now());
+    const result = await Promise.race([
+      transferIn.call(device, endpointNumber, 256),
+      sleep(wait).then(() => null),
+    ]);
+    if (!result || result.status !== "ok" || !result.data || result.data.byteLength === 0) break;
+    text += decoder.decode(result.data);
+    if (text.includes(ETX)) break;
+  }
+  return text;
+}
+
+/** Same idea over Web Serial, using the port's readable stream. */
+async function readSerialAnswer(port: SerialPortLike, timeoutMs: number): Promise<string> {
+  if (!port.readable) return "";
+  const reader = port.readable.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  const deadline = Date.now() + Math.max(200, timeoutMs);
+  try {
+    while (Date.now() < deadline) {
+      const wait = Math.max(80, deadline - Date.now());
+      const chunk = await Promise.race([
+        reader.read(),
+        sleep(wait).then(() => null),
+      ]);
+      if (!chunk || chunk.done || !chunk.value || chunk.value.byteLength === 0) break;
+      text += decoder.decode(chunk.value);
+      if (text.includes(ETX)) break;
+    }
+  } catch (error) {
+    logFailure("serial", "reader.read()", error);
+  } finally {
+    try {
+      await reader.cancel();
+    } catch {
+      /* the stream may already be closed */
+    }
+    try {
+      reader.releaseLock();
+    } catch {
+      /* the lock is released with the stream */
+    }
+  }
+  return text;
+}
+
 /* ------------------------------------------------------------------ *
  * WebUSB
  * ------------------------------------------------------------------ */
@@ -607,6 +688,8 @@ export async function connectUsbDevice(device: UsbDeviceLike): Promise<DirectPri
 
     claimed = target.iface;
     const endpoint = target.endpoint;
+    // Answers come back on the bulk IN endpoint of the same setting, when there is one.
+    const inEndpoint = target.alt.endpoints.find((item) => item.direction === "in" && item.type === "bulk") ?? null;
     const info = describeUsb(device);
 
     try {
@@ -652,6 +735,15 @@ export async function connectUsbDevice(device: UsbDeviceLike): Promise<DirectPri
           throw translated;
         }
       },
+      read: inEndpoint
+        ? async (query, options) => {
+            if (!live || !device.opened) {
+              throw new DirectPrintError("disconnected", "The USB printer is no longer connected.");
+            }
+            await send(encodeZpl(query));
+            return readUsbAnswer(device, inEndpoint.endpointNumber, options?.timeoutMs ?? 1200);
+          }
+        : undefined,
       close: async () => {
         live = false;
         await release();
@@ -820,6 +912,22 @@ export async function connectSerialPort(port: SerialPortLike, settings: SerialSe
           logFailure("serial", "writer.releaseLock()", releaseError);
         }
       }
+    },
+    read: async (query, options) => {
+      if (!live || !port.readable || !port.writable) {
+        throw new DirectPrintError("disconnected", "The serial port is no longer open.");
+      }
+      const writer = port.writable.getWriter();
+      try {
+        await step("serial", "writer.write()", () => writer.write(encodeZpl(query)));
+      } finally {
+        try {
+          writer.releaseLock();
+        } catch (releaseError) {
+          logFailure("serial", "writer.releaseLock()", releaseError);
+        }
+      }
+      return readSerialAnswer(port, options?.timeoutMs ?? 1200);
     },
     close: async () => {
       live = false;

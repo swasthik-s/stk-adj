@@ -74,6 +74,11 @@ export const SHEET_LAYOUTS: SheetLayout[] = [
   { id: "2x3", label: "2 × 3", columns: 2, rows: 3, count: 6 },
   { id: "2x4", label: "2 × 4", columns: 2, rows: 4, count: 8 },
   { id: "3x3", label: "3 × 3", columns: 3, rows: 3, count: 9 },
+  { id: "2x6", label: "2 × 6", columns: 2, rows: 6, count: 12 },
+  { id: "3x4", label: "3 × 4", columns: 3, rows: 4, count: 12 },
+  { id: "4x3", label: "4 × 3", columns: 4, rows: 3, count: 12 },
+  { id: "3x5", label: "3 × 5", columns: 3, rows: 5, count: 15 },
+  { id: "4x4", label: "4 × 4", columns: 4, rows: 4, count: 16 },
   { id: "1x3", label: "1 × 3", columns: 1, rows: 3, count: 3 },
 ];
 
