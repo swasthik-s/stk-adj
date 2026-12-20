@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { PlugZap, RefreshCw, Save, Unplug } from "lucide-react";
+import { CloudCog, DatabaseZap, PlugZap, RefreshCw, Save, Unplug } from "lucide-react";
 import { toast } from "sonner";
 
 import { BusyButton, Notice, SectionCard } from "@/components/ui-kit";
@@ -12,14 +12,42 @@ import { ApiError, errorMessage, getJson, sendJson } from "@/lib/api";
 
 type DatabaseMode = "offline" | "cloud";
 
+type LocalState = {
+  installed: boolean;
+  running: boolean;
+  uri: string;
+  data_dir: string;
+  detail: string;
+};
+
+type SyncState = {
+  enabled: boolean;
+  cloud: string;
+  cloud_detail: string;
+  pending: number;
+  failed: number;
+  tables: number;
+  local_tables?: number | null;
+  cloud_tables?: number | null;
+  last_sync?: string | null;
+  last_push?: string | null;
+  last_pull?: string | null;
+  last_error: string;
+};
+
 type DatabaseState = {
   mode: DatabaseMode;
   engine?: string;
   uri: string;
+  active?: string;
+  using_local?: boolean;
   database: string;
   connected: boolean;
   detail: string;
   stats?: { items?: number } | null;
+  local?: LocalState;
+  sync?: SyncState;
+  tables?: number;
 };
 
 const FALLBACK: DatabaseState = {
@@ -31,17 +59,34 @@ const FALLBACK: DatabaseState = {
   stats: null,
 };
 
+const CLOUD_LABEL: Record<string, string> = {
+  connected: "Connected — syncing",
+  unavailable: "Offline — changes wait on this PC",
+  disabled: "Off",
+  not_set: "No Supabase connection string",
+  pending: "Waiting for the first sync",
+};
+
+function when(value?: string | null) {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return date.toLocaleString();
+}
+
 export default function DatabaseWorkspace() {
   const [state, setState] = useState<DatabaseState>(FALLBACK);
   const [uri, setUri] = useState("");
   const [busy, setBusy] = useState(true);
   const [testing, setTesting] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [building, setBuilding] = useState(false);
   const [offline, setOffline] = useState(false);
   const [message, setMessage] = useState<{ tone: "info" | "success" | "error"; text: string } | null>(null);
 
-  function apply(data: DatabaseState) {
+  function apply(data: DatabaseState, keepUri = false) {
     setState(data);
-    setUri(data.uri ?? "");
+    if (!keepUri) setUri(data.uri ?? "");
   }
 
   async function load() {
@@ -77,8 +122,20 @@ export default function DatabaseWorkspace() {
         if (!cancelled) setBusy(false);
       }
     })();
+    // Keep the sync status fresh without touching what the user types.
+    const timer = window.setInterval(() => {
+      void getJson<DatabaseState>("/api/database")
+        .then((data) => {
+          if (!cancelled) {
+            apply(data, true);
+            setOffline(false);
+          }
+        })
+        .catch(() => undefined);
+    }, 5000);
     return () => {
       cancelled = true;
+      window.clearInterval(timer);
     };
   }, []);
 
@@ -115,16 +172,72 @@ export default function DatabaseWorkspace() {
     }
   }
 
-  const connected = state.mode === "cloud" && state.connected;
-  const engine = state.engine === "postgres" ? "Supabase Postgres" : state.engine === "mongo" ? "MongoDB" : "No database";
-  const status = state.mode === "offline" ? "This PC only" : connected ? "Connected" : "Not connected";
+  async function syncNow() {
+    setSyncing(true);
+    try {
+      const result = await sendJson<{ ok: boolean; detail: string }>("/api/sync/run", {});
+      setMessage({ tone: result.ok ? "success" : "info", text: result.detail });
+    } catch (error) {
+      setMessage({ tone: "error", text: errorMessage(error, "The sync could not run.") });
+    } finally {
+      setSyncing(false);
+      try {
+        apply(await getJson<DatabaseState>("/api/database"), true);
+      } catch {
+        /* keep the current view */
+      }
+    }
+  }
+
+  async function buildTables() {
+    setBuilding(true);
+    try {
+      const result = await sendJson<{ ok: boolean; targets: Record<string, { ok: boolean; detail: string; applied: string[] }> }>(
+        "/api/intel/migrate",
+        {},
+      );
+      const lines = Object.entries(result.targets || {}).map(([name, target]) =>
+        `${name === "local" ? "Local" : "Supabase"}: ${target.detail}`,
+      );
+      setMessage({ tone: result.ok ? "success" : "error", text: lines.join(" · ") || "Done." });
+    } catch (error) {
+      setMessage({ tone: "error", text: errorMessage(error, "The tables could not be built.") });
+    } finally {
+      setBuilding(false);
+      try {
+        apply(await getJson<DatabaseState>("/api/database"), true);
+      } catch {
+        /* keep the current view */
+      }
+    }
+  }
+
+  const connected = (state.mode === "cloud" && state.connected) || Boolean(state.using_local && state.connected);
+  const engine =
+    state.engine === "postgres"
+      ? state.using_local
+        ? "Local PostgreSQL + Supabase"
+        : "Supabase Postgres"
+      : state.engine === "mongo"
+        ? "MongoDB"
+        : "No database";
+  const status = state.using_local
+    ? "Local PostgreSQL (working copy)"
+    : state.mode === "offline"
+      ? "This PC only"
+      : connected
+        ? "Connected"
+        : "Not connected";
   const items = state.stats?.items;
+  const local = state.local;
+  const sync = state.sync;
+  const syncState = sync ? (CLOUD_LABEL[sync.cloud] ?? sync.cloud) : "—";
 
   return (
     <div className="space-y-4">
       <SectionCard
         title="Database"
-        description="Paste one connection string. The item master then saves to Supabase, so every PC sees the same items."
+        description="Supabase is the master. This PC keeps its own PostgreSQL copy, so the app stays fast and keeps working when the connection drops. Every change syncs to Supabase when the connection is back."
         actions={
           <Button variant="outline" size="sm" onClick={load} disabled={busy}>
             <RefreshCw />
@@ -140,7 +253,7 @@ export default function DatabaseWorkspace() {
         ) : null}
 
         <div className="space-y-1.5">
-          <Label htmlFor="db-uri">Connection string</Label>
+          <Label htmlFor="db-uri">Supabase connection string (master)</Label>
           <Input
             id="db-uri"
             value={uri}
@@ -152,7 +265,7 @@ export default function DatabaseWorkspace() {
           />
           <p className="text-xs leading-relaxed text-muted-foreground">
             In Supabase open Connect, then Session pooler, and copy the URI. It holds the password and is
-            saved only on this PC.
+            saved only on this PC. Missing tables are built in Supabase automatically.
           </p>
         </div>
 
@@ -180,6 +293,75 @@ export default function DatabaseWorkspace() {
         </div>
       </SectionCard>
 
+      <SectionCard
+        title="Local PostgreSQL and Supabase sync"
+        description="The sync runs by itself every few seconds. It sends local changes up, brings Supabase changes down, and builds missing Supabase tables."
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" size="sm" onClick={buildTables} disabled={building || offline}>
+              <DatabaseZap />
+              {building ? "Building tables…" : "Build tables"}
+            </Button>
+            <BusyButton size="sm" busy={syncing} onClick={syncNow} disabled={offline || !sync?.enabled}>
+              <CloudCog />
+              Sync now
+            </BusyButton>
+          </div>
+        }
+      >
+        <dl className="grid gap-3 text-sm sm:grid-cols-3">
+          <div>
+            <dt className="text-xs text-muted-foreground">Local PostgreSQL</dt>
+            <dd className="font-medium">
+              {local?.installed
+                ? local.running
+                  ? "Running on this PC"
+                  : "Stopped"
+                : "Not set up"}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs text-muted-foreground">Supabase sync</dt>
+            <dd className="font-medium">{syncState}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-muted-foreground">Waiting to send</dt>
+            <dd className="font-medium tabular-nums">
+              {sync ? sync.pending.toLocaleString() : "—"}
+              {sync && sync.failed > 0 ? (
+                <span className="ml-2 text-xs font-normal text-destructive">
+                  {sync.failed} failed
+                </span>
+              ) : null}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs text-muted-foreground">Tables built</dt>
+            <dd className="font-medium tabular-nums">
+              {sync
+                ? `${sync.cloud_tables ?? "—"} in Supabase · ${sync.local_tables ?? "—"} on this PC · ${sync.tables} expected`
+                : "—"}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs text-muted-foreground">Last sync</dt>
+            <dd className="font-medium">{when(sync?.last_sync)}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-muted-foreground">Last change sent / received</dt>
+            <dd className="font-medium">
+              {when(sync?.last_push)} / {when(sync?.last_pull)}
+            </dd>
+          </div>
+        </dl>
+        {sync?.last_error ? (
+          <p className="text-xs leading-relaxed text-destructive">{sync.last_error}</p>
+        ) : null}
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          {sync?.cloud_detail || local?.detail || "Waiting for status."}
+        </p>
+      </SectionCard>
+
       <SectionCard title="Status" description="The service reads this setting every time it saves an item.">
         <dl className="grid gap-3 text-sm sm:grid-cols-3">
           <div>
@@ -197,7 +379,7 @@ export default function DatabaseWorkspace() {
         </dl>
         <p className="text-xs leading-relaxed text-muted-foreground">
           {state.mode === "cloud" && state.uri
-            ? `${state.uri.replace(/(:\/\/[^:]+:)[^@]+@/, "$1***@")} · ${state.detail}`
+            ? `${state.using_local ? "Working copy: local PostgreSQL · " : ""}${state.uri.replace(/(:\/\/[^:]+:)[^@]+@/, "$1***@")} · ${state.detail}`
             : state.mode === "offline"
               ? "This PC only. Items stay in the browser on this PC and no database is used."
               : state.detail || "No database is set."}

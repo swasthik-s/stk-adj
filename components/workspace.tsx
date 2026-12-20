@@ -267,7 +267,7 @@ export default function Workspace() {
   }, [move, open, resolvedTheme, setTheme]);
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-background">
+    <div className="app-shell flex h-screen flex-col overflow-hidden bg-background">
       <AppMenuBar
         active={active}
         groups={NAV}

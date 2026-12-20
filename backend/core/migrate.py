@@ -66,24 +66,59 @@ def apply(uri: str, timeout: int = 20) -> dict[str, Any]:
     }
 
 
+def apply_all(config: dict[str, Any]) -> dict[str, Any]:
+    """Apply the migrations to the local database and to Supabase.
+
+    The local database gets every table first (the app works offline), then
+    the master (Supabase) gets every table when it is reachable.
+    """
+    from . import db_config
+
+    targets: list[tuple[str, str]] = [("local", str(config.get("local_uri") or ""))]
+    if config.get("mode") == "cloud" and config.get("uri"):
+        targets.append(("cloud", str(config["uri"])))
+    out: dict[str, Any] = {"ok": True, "targets": {}}
+    for name, uri in targets:
+        if not uri or db_config.engine(uri) != "postgres":
+            out["targets"][name] = {
+                "ok": False,
+                "detail": "No PostgreSQL connection string is set.",
+                "applied": [],
+                "skipped": [],
+            }
+            out["ok"] = False
+            continue
+        try:
+            result = apply(uri)
+        except Exception as exc:
+            result = {
+                "ok": False,
+                "detail": f"{type(exc).__name__}: {exc}",
+                "applied": [],
+                "skipped": [],
+            }
+        out["targets"][name] = result
+        if not result.get("ok"):
+            out["ok"] = False
+    return out
+
+
 def main() -> int:
-    """Apply the migrations to the database chosen on the Database page."""
+    """Apply the migrations to the local database and to Supabase."""
     from . import db_config
 
     config = db_config.load()
-    if config["mode"] == "offline" or not config["uri"]:
-        print("No database is set. Open Database and connect Supabase first.")
-        return 1
-    if db_config.engine(config["uri"]) != "postgres":
-        print("Migrations need a PostgreSQL (Supabase) connection string.")
-        return 1
-    result = apply(config["uri"])
-    print(result["detail"])
-    for name in result.get("applied", []):
-        print("applied", name)
-    for name in result.get("skipped", []):
-        print("skipped", name)
-    return 0 if result.get("ok") else 1
+    results = apply_all(config)
+    code = 0 if results.get("ok") else 1
+    for name, result in results["targets"].items():
+        print(f"[{name}] {result['detail']}")
+        for version in result.get("applied", []):
+            print("  applied", version)
+        for version in result.get("skipped", []):
+            print("  skipped", version)
+        if not result.get("ok"):
+            code = 1
+    return code
 
 
 if __name__ == "__main__":

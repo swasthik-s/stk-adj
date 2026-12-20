@@ -25,6 +25,8 @@ except ImportError:  # the dependency is listed in requirements.txt
     psycopg = None
     Jsonb = None  # type: ignore[assignment]
 
+from . import item_master
+
 SCHEMA = """
 create table if not exists items (
   id text primary key,
@@ -51,9 +53,10 @@ class PgStore:
         return psycopg.connect(self.uri, connect_timeout=self.timeout)
 
     def ensure_indexes(self) -> None:
-        """Create the table when it is missing. Safe to call every time."""
+        """Create the tables when they are missing. Safe to call every time."""
         with self._connect() as conn:
             conn.execute(SCHEMA)
+            conn.execute(item_master.schema())
             conn.commit()
 
     def check(self) -> tuple[bool, str]:
@@ -97,9 +100,21 @@ class PgStore:
             rows.append((item_id, Jsonb(item)))
         return rows
 
+    @staticmethod
+    def _master_rows(items: list[Any]) -> list[tuple[Any, ...]]:
+        rows: list[tuple[Any, ...]] = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            if not (str(item.get("itemNumber") or "").strip() or str(item.get("id") or "").strip()):
+                continue
+            rows.append(item_master.row_values(item))
+        return rows
+
     def replace_items(self, items: list[Any]) -> int:
         """Write the full list, and remove rows that are no longer in it."""
         rows = self._rows(items)
+        master = self._master_rows(items)
         with self._connect() as conn:
             with conn.cursor() as cur:
                 if rows:
@@ -116,11 +131,20 @@ class PgStore:
                     )
                 else:
                     cur.execute("delete from items")
+                if master:
+                    cur.executemany(item_master.UPSERT_SQL, master)
+                    cur.execute(
+                        'delete from item_master where not ("Item No" = any(%s))',
+                        ([row[2] for row in master],),
+                    )
+                else:
+                    cur.execute("delete from item_master")
             conn.commit()
         return len(rows)
 
     def upsert_items(self, items: list[Any]) -> int:
         rows = self._rows(items)
+        master = self._master_rows(items)
         if not rows:
             return 0
         with self._connect() as conn:
@@ -132,14 +156,24 @@ class PgStore:
                     "set data = excluded.data, updated_at = now()",
                     rows,
                 )
+                if master:
+                    cur.executemany(item_master.UPSERT_SQL, master)
             conn.commit()
         return len(rows)
 
     def delete_item(self, item_id: str) -> bool:
         with self._connect() as conn:
             with conn.cursor() as cur:
+                cur.execute("select data from items where id = %s", (item_id,))
+                found = cur.fetchone()
                 cur.execute("delete from items where id = %s", (item_id,))
                 removed = cur.rowcount
+                if found and isinstance(found[0], dict):
+                    item_no = (
+                        str(found[0].get("itemNumber") or "").strip()
+                        or str(found[0].get("id") or item_id).strip()
+                    )
+                    cur.execute('delete from item_master where "Item No" = %s', (item_no,))
             conn.commit()
         return bool(removed)
 

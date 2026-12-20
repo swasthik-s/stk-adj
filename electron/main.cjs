@@ -411,7 +411,7 @@ function createWindow() {
     if (blocked) event.preventDefault();
   });
 
-  const target = isDev ? DEV_URL : `${APP_ORIGIN}/`;
+  const target = isDev ? `${DEV_URL.replace(/\/$/, "")}/app` : `${APP_ORIGIN}/app`;
   mainWindow.loadURL(target).catch((error) => log("window", error));
 
   mainWindow.webContents.on("did-finish-load", () => {

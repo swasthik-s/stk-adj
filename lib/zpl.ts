@@ -8,6 +8,10 @@ type BaseElement = {
   id: string;
   x: number;
   y: number;
+  /** Optional layer name. Falls back to the content or the element type. */
+  label?: string;
+  /** Hidden layers stay in the design but are left out of the ZPL and the canvas. */
+  hidden?: boolean;
 };
 
 export type TextFont = "0" | "A" | "B" | "C" | "D" | "E" | "F" | "G" | "H";
@@ -81,6 +85,14 @@ export type ImageElement = BaseElement & {
 export type LabelElement = TextElement | BarcodeElement | QrElement | BoxElement | LineElement | ImageElement;
 
 export type ElementType = LabelElement["type"];
+
+/** Any editable field of any element type. Use for partial updates and resize patches. */
+export type ElementPatch = Partial<Omit<TextElement, "type" | "id">> &
+  Partial<Omit<BarcodeElement, "type" | "id">> &
+  Partial<Omit<QrElement, "type" | "id">> &
+  Partial<Omit<BoxElement, "type" | "id">> &
+  Partial<Omit<LineElement, "type" | "id">> &
+  Partial<Omit<ImageElement, "type" | "id">>;
 
 export type LabelSettings = {
   dpi: 203 | 300;
@@ -425,7 +437,8 @@ export function buildZpl(design: LabelDesign): string {
     `^PQ${settings.copies},0,1,N`,
   ];
   const dims = { width: widthDots, height: heightDots };
-  for (const [index, element] of elements.entries()) lines.push(elementZpl(element, index, dims));
+  const printed = elements.filter((element) => !element.hidden);
+  for (const [index, element] of printed.entries()) lines.push(elementZpl(element, index, dims));
   lines.push("^XZ");
   return lines.join("\n");
 }

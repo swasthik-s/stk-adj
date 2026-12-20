@@ -3,13 +3,29 @@
 
 /* Self-hosted fonts. No network fetch, so the packaged app never falls back. */
 @font-face {
-  font-family: "Sora";
+  font-family: "Google Sans Flex";
   font-style: normal;
-  font-weight: 100 800;
+  font-weight: 1 1000;
+  font-stretch: 100%;
   font-display: swap;
-  src: url("/fonts/sora-latin.woff2") format("woff2");
+  src: url("/fonts/google-sans-flex-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308,
+    U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
+@font-face {
+  font-family: "Google Sans Flex";
+  font-style: normal;
+  font-weight: 1 1000;
+  font-stretch: 100%;
+  font-display: swap;
+  src: url("/fonts/google-sans-flex-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308,
+    U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F,
+    U+A720-A7FF;
+}
+
+/* Mono stays mono: code, ZPL and dot readouts need fixed columns. */
 @font-face {
   font-family: "JetBrains Mono";
   font-style: normal;
@@ -21,7 +37,12 @@
 @custom-variant dark (&:is(.dark *));
 
 :root {
-  --radius: 0.625rem;
+  --radius: 0.5rem;
+  /* Brand tokens shared by the desktop app and the website. */
+  --brand-ink: #12110f;
+  --brand-paper: #f5f1e8;
+  --brand-gold: #c9a24a;
+  --brand-green: #0b6b3a;
   --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);
   --card: oklch(1 0 0);
@@ -56,6 +77,7 @@
   --sidebar-accent-foreground: oklch(0.205 0 0);
   --sidebar-border: oklch(0.922 0 0);
   --sidebar-ring: oklch(0.708 0 0);
+  --brand: var(--brand-gold);
 }
 
 .dark {
@@ -93,11 +115,17 @@
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.556 0 0);
+  --brand: #d9b563;
 }
 
 @theme inline {
-  --font-sans: "Sora", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-sans: "Google Sans Flex", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --color-brand: var(--brand);
+  --color-brand-ink: var(--brand-ink);
+  --color-brand-paper: var(--brand-paper);
+  --color-brand-gold: var(--brand-gold);
+  --color-brand-green: var(--brand-green);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -150,12 +178,17 @@
   }
   body {
     @apply bg-background text-foreground font-sans antialiased;
+    font-size: 14px;
+    line-height: 1.5;
+    letter-spacing: -0.004em;
+    font-optical-sizing: auto;
   }
   h1,
   h2,
   h3,
   h4 {
     @apply font-semibold tracking-tight;
+    letter-spacing: -0.02em;
   }
   ::selection {
     @apply bg-foreground/15 text-foreground;
@@ -176,7 +209,7 @@
   justify-content: start;
   background: #ffffff;
   color: #111111;
-  font-family: "Sora", Helvetica, Arial, sans-serif;
+  font-family: "Google Sans Flex", Helvetica, Arial, sans-serif;
   -webkit-print-color-adjust: exact;
   print-color-adjust: exact;
 }
@@ -577,5 +610,98 @@
 
   .a4-label--blank {
     border-color: transparent;
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * Two surfaces, one brand.
+ * The app (.app-shell) is dense, quiet and neutral: small type, tight
+ * radius, grey chrome so the work data stays in front.
+ * The website (.site) is bold and spacious: warm paper, ink panels,
+ * gold accents, a wide display scale and rounder shapes.
+ * Both share colour, type family, logo and voice.
+ * ------------------------------------------------------------------ */
+
+.app-shell {
+  --radius: 0.5rem;
+  font-size: 13px;
+  letter-spacing: 0;
+}
+
+.site {
+  color-scheme: light;
+  --radius: 1rem;
+  --site-ink: #12110f;
+  --site-paper: #f5f1e8;
+  --site-gold: #c9a24a;
+  --site-green: #0b6b3a;
+  --site-line: rgba(18, 17, 15, 0.12);
+  background: var(--site-paper);
+  color: var(--site-ink);
+  font-size: 16px;
+  line-height: 1.55;
+  letter-spacing: -0.01em;
+  overflow-x: clip;
+}
+
+.site ::selection {
+  background: var(--site-gold);
+  color: var(--site-ink);
+}
+
+.site-display {
+  font-weight: 650;
+  line-height: 0.94;
+  letter-spacing: -0.045em;
+  text-wrap: balance;
+}
+
+.site-eyebrow {
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+
+.site-lines {
+  background-image: linear-gradient(to right, rgba(18, 17, 15, 0.06) 1px, transparent 1px);
+  background-size: calc(100% / 6) 100%;
+}
+
+.site-ink-lines {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.05) 1px, transparent 1px);
+  background-size: 56px 56px;
+}
+
+@keyframes site-rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.site-rise {
+  animation: site-rise 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.site-rise-2 {
+  animation-delay: 0.08s;
+}
+
+.site-rise-3 {
+  animation-delay: 0.16s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .site-rise,
+  .site-rise-2,
+  .site-rise-3 {
+    animation: none;
   }
 }

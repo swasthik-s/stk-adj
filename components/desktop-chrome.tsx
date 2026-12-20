@@ -109,7 +109,7 @@ export function AppMenuBar({
         className="mr-1 flex h-7 shrink-0 items-center gap-2 rounded-md px-1.5 transition-colors hover:bg-sidebar-accent/70 focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none"
         aria-label="STK-ADJ home"
       >
-        <span className="grid size-5 place-items-center rounded bg-foreground text-[9px] font-semibold text-background">
+        <span className="grid size-5 place-items-center rounded bg-brand text-[9px] font-semibold text-[#12110f]">
           SA
         </span>
         <span className="text-[13px] font-semibold tracking-tight">STK-ADJ</span>

@@ -20,8 +20,8 @@ BACKEND = Path(__file__).resolve().parent
 if str(BACKEND) not in sys.path:
     sys.path.insert(0, str(BACKEND))
 
-from core import catalogue, db_config, image_pipeline, image_search, item_templates, master_audit, matching_engine, negative_stock, pdf_pipeline, xlsx_template
-from core import migrate, mesh_http, node_identity
+from core import catalogue, db_config, image_pipeline, image_search, item_templates, local_db, master_audit, matching_engine, migrate, negative_stock, pdf_pipeline, sync_worker, xlsx_template
+from core import mesh_http, node_identity
 from core.intel import VERIFIED_TYPES, Intel
 from core.mongo_store import MongoStore
 from core.pg_store import PgStore
@@ -35,6 +35,39 @@ MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 # One client per connection string. The Database page can change it while the
 # service keeps running, so the cache is keyed by the address it was built for.
 _STORE: dict[str, Any] = {"key": None, "store": None}
+_LOCAL_PING: dict[str, Any] = {"uri": "", "at": 0.0, "ok": False}
+
+
+def local_ok(uri: str, ttl: float = 5.0) -> bool:
+    """True when the local PostgreSQL answers. Cached for a few seconds."""
+    if not uri or db_config.engine(uri) != "postgres":
+        return False
+    now = time.time()
+    if _LOCAL_PING["uri"] == uri and now - _LOCAL_PING["at"] < ttl:
+        return bool(_LOCAL_PING["ok"])
+    ok = False
+    try:
+        import psycopg
+
+        with psycopg.connect(uri, connect_timeout=1) as conn:
+            conn.execute("select 1")
+        ok = True
+    except Exception:
+        ok = False
+    _LOCAL_PING.update(uri=uri, at=now, ok=ok)
+    return ok
+
+
+def active_uri(config: dict[str, Any] | None = None) -> str:
+    """The connection the app reads and writes: local PostgreSQL first, else
+    the configured master (Supabase)."""
+    config = config or db_config.load()
+    local = str(config.get("local_uri") or "")
+    if local and local_ok(local):
+        return local
+    if config["mode"] == "cloud" and config.get("uri"):
+        return str(config["uri"])
+    return ""
 
 
 def open_store(uri: str, database: str) -> Any:
@@ -58,9 +91,10 @@ def open_store(uri: str, database: str) -> Any:
 def any_store() -> Any:
     """Either database type: PostgreSQL holds items, MongoDB holds the archive."""
     config = db_config.load()
-    if config["mode"] != "cloud" or not config["uri"]:
+    uri = active_uri(config)
+    if not uri:
         return None
-    return open_store(config["uri"], config["database"])
+    return open_store(uri, config["database"])
 
 
 def get_store() -> Any:
@@ -76,10 +110,11 @@ def get_store() -> Any:
 def item_store() -> Any:
     """The item master needs PostgreSQL. Mongo alone cannot hold it."""
     config = db_config.load()
-    if config["mode"] == "offline" or not config["uri"]:
+    uri = active_uri(config)
+    if not uri:
         raise HTTPException(
             503, "No database is set. Open Database and connect Supabase first.")
-    if db_config.engine(config["uri"]) != "postgres":
+    if db_config.engine(uri) != "postgres":
         raise HTTPException(
             422, "Saving items needs a PostgreSQL (Supabase) connection string.")
     store = any_store()
@@ -103,32 +138,49 @@ def mask_uri(uri: str) -> str:
 
 def database_state() -> dict[str, Any]:
     config = db_config.load()
+    local_uri = str(config.get("local_uri") or "")
+    active = active_uri(config)
+    sync = sync_worker.status()
     state: dict[str, Any] = {
         "mode": config["mode"],
         "uri": config["uri"],
         "database": config["database"],
+        "local_uri": local_uri,
+        "active": mask_uri(active),
+        "using_local": bool(active) and active == local_uri,
         "connected": False,
         "detail": "",
         "stats": None,
+        "engine": db_config.engine(active) if active else "",
+        "local": local_db.status(),
+        "sync": sync,
+        "tables": sync.get("tables"),
     }
-    if config["mode"] == "offline":
+    if not active:
         state["detail"] = (
             "Offline. The app keeps its work on this PC and uses no database. "
             "Archive, saved settings and report history need cloud storage."
+            if config["mode"] == "offline"
+            else "Add a database connection string to start saving records."
         )
         return state
-    if not config["uri"]:
-        state["detail"] = "Add a database connection string to start saving records."
-        return state
-    state["engine"] = db_config.engine(config["uri"])
-    store = any_store()
+    store = open_store(active, config["database"])
     if store is None:
         state["detail"] = "The connection string is not valid. Check it and try again."
         return state
-    ok, detail = store.check()
-    state["connected"] = bool(ok)
-    state["detail"] = detail
-    if ok:
+    if state["using_local"]:
+        state["connected"] = True
+        detail = "Working on the local PostgreSQL (fast, works offline). "
+        if sync.get("cloud") == "connected":
+            detail += "Supabase sync is on."
+        else:
+            detail += str(sync.get("cloud_detail") or "")
+        state["detail"] = detail.strip()
+    else:
+        ok, detail = store.check()
+        state["connected"] = bool(ok)
+        state["detail"] = detail
+    if state["connected"]:
         try:
             if state["engine"] == "postgres":
                 state["stats"] = {"items": store.count_items()}
@@ -252,17 +304,31 @@ def write_database(payload: dict[str, Any]) -> dict[str, Any]:
     if mode == "cloud" and not uri:
         raise HTTPException(422, "Add the database connection string.")
     db_config.save({"mode": mode, "uri": uri, "database": name})
+    sync_worker.wake()
     return database_state()
+
+
+@app.get("/api/sync")
+def read_sync() -> dict[str, Any]:
+    """Local to Supabase sync status: queue, last cycle, last error."""
+    return sync_worker.status()
+
+
+@app.post("/api/sync/run")
+def run_sync() -> dict[str, Any]:
+    """Run one sync cycle now: build Supabase tables, send and pull changes."""
+    return sync_worker.run_once()
 
 
 @app.get("/api/items")
 def list_items() -> dict[str, Any]:
     """The item master. `database` tells the browser whether this is real."""
     config = db_config.load()
-    if config["mode"] == "offline" or not config["uri"]:
+    uri = active_uri(config)
+    if not uri:
         return {"ok": False, "database": "offline", "items": [],
                 "detail": "No database is set. Items stay on this PC."}
-    if db_config.engine(config["uri"]) != "postgres":
+    if db_config.engine(uri) != "postgres":
         return {"ok": False, "database": "unsupported", "items": [],
                 "detail": "Items need a PostgreSQL (Supabase) connection string."}
     store = any_store()
@@ -326,11 +392,12 @@ def delete_item(item_id: str) -> dict[str, Any]:
 
 def intel() -> Intel:
     config = db_config.load()
-    if config["mode"] == "offline" or not config["uri"]:
+    uri = active_uri(config)
+    if not uri:
         raise HTTPException(503, "No database is set. Open Database and connect Supabase first.")
-    if db_config.engine(config["uri"]) != "postgres":
+    if db_config.engine(uri) != "postgres":
         raise HTTPException(422, "Inventory intelligence needs a PostgreSQL (Supabase) connection string.")
-    return Intel(config["uri"])
+    return Intel(uri)
 
 
 def intel_call(action, *args, **kwargs):
@@ -356,12 +423,17 @@ def intel_status() -> dict[str, Any]:
 
 @app.post("/api/intel/migrate")
 def intel_migrate() -> dict[str, Any]:
+    """Build every table in the local PostgreSQL and in Supabase."""
     config = db_config.load()
-    if config["mode"] == "offline" or not config["uri"]:
-        raise HTTPException(503, "No database is set. Open Database and connect Supabase first.")
-    if db_config.engine(config["uri"]) != "postgres":
-        raise HTTPException(422, "The migration needs a PostgreSQL (Supabase) connection string.")
-    return intel_call(migrate.apply, config["uri"])
+    local_uri = str(config.get("local_uri") or "")
+    cloud_uri = str(config.get("uri") or "") if config["mode"] == "cloud" else ""
+    has_local = bool(local_uri) and db_config.engine(local_uri) == "postgres"
+    has_cloud = bool(cloud_uri) and db_config.engine(cloud_uri) == "postgres"
+    if not has_local and not has_cloud:
+        raise HTTPException(503, "No PostgreSQL database is set. Open Database and connect Supabase first.")
+    result = migrate.apply_all(config)
+    sync_worker.wake()
+    return result
 
 
 @app.get("/api/intel/branches")
@@ -1438,11 +1510,12 @@ from core.erp import ERP as ErpEngine  # noqa: E402
 
 def erp_client() -> ErpEngine:
     config = db_config.load()
-    if config["mode"] == "offline" or not config["uri"]:
+    uri = active_uri(config)
+    if not uri:
         raise HTTPException(503, "No database is set. Open Database and connect Supabase first.")
-    if db_config.engine(config["uri"]) != "postgres":
+    if db_config.engine(uri) != "postgres":
         raise HTTPException(422, "Procurement and finance need a PostgreSQL (Supabase) connection string.")
-    return ErpEngine(config["uri"])
+    return ErpEngine(uri)
 
 
 def erp_call(action, *args, **kwargs):
@@ -1724,11 +1797,12 @@ from core.ops import Ops as OpsEngine  # noqa: E402
 
 def ops_client() -> OpsEngine:
     config = db_config.load()
-    if config["mode"] == "offline" or not config["uri"]:
+    uri = active_uri(config)
+    if not uri:
         raise HTTPException(503, "No database is set. Open Database and connect Supabase first.")
-    if db_config.engine(config["uri"]) != "postgres":
+    if db_config.engine(uri) != "postgres":
         raise HTTPException(422, "The ERP modules need a PostgreSQL (Supabase) connection string.")
-    return OpsEngine(config["uri"])
+    return OpsEngine(uri)
 
 
 @app.get("/api/ops/status")
@@ -1969,6 +2043,19 @@ def ops_log_activity(payload: dict[str, Any], request: Request) -> dict[str, Any
 
 
 @app.on_event("startup")
-def _start_node_sync() -> None:
-    """Start the automatic sync timer when STOX_SYNC_SECONDS is set."""
+def _start_background() -> None:
+    """Start the mesh timer and the local PostgreSQL sync worker."""
     mesh_http.start_scheduler()
+    ok, detail = local_db.start()
+    if ok:
+        config = db_config.load()
+        local_uri = str(config.get("local_uri") or "")
+        if local_uri and db_config.engine(local_uri) == "postgres":
+            try:
+                migrate.apply(local_uri)
+            except Exception:
+                pass
+            sync_worker.ensure_local()
+        sync_worker.start()
+    else:
+        print(f"[sync] {detail}", file=sys.stderr)

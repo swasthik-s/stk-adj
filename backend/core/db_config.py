@@ -6,9 +6,15 @@ restarts and does not depend on environment variables. DATABASE_URL,
 SUPABASE_DB_URL, MONGODB_URI and MONGODB_DATABASE still work as the first-run
 defaults.
 
-    mode      offline | cloud
-    uri       connection string: postgresql:// (Supabase) or mongodb+srv://
-    database  database name inside a MongoDB cluster
+    mode          offline | cloud
+    uri           connection string: postgresql:// (Supabase master) or mongodb+srv://
+    database      database name inside a MongoDB cluster
+    local_uri     local PostgreSQL on this PC (quick reads and writes)
+    sync          true | false: mirror local changes to Supabase in the background
+    sync_seconds  seconds between sync cycles
+
+When local_uri is a reachable PostgreSQL, the app reads and writes it, and the
+sync worker copies every change to Supabase (uri). Supabase stays the master.
 """
 
 from __future__ import annotations
@@ -16,6 +22,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+from typing import Any
 
 CONFIG_PATH = Path(
     os.getenv("STK_DB_CONFIG")
@@ -24,6 +31,7 @@ CONFIG_PATH = Path(
 
 MODES = ("offline", "cloud")
 POSTGRES_PREFIXES = ("postgres://", "postgresql://")
+DEFAULT_LOCAL_URI = "postgresql://postgres@127.0.0.1:5433/stkadj"
 
 
 def _env(name: str) -> str:
@@ -45,16 +53,19 @@ def _file() -> Path:
     return CONFIG_PATH
 
 
-def defaults() -> dict[str, str]:
+def defaults() -> dict[str, Any]:
     uri = _env("DATABASE_URL") or _env("SUPABASE_DB_URL") or _env("MONGODB_URI")
     return {
         "mode": "cloud" if uri else "offline",
         "uri": uri,
         "database": (_env("MONGODB_DATABASE") or "stockadj"),
+        "local_uri": _env("STK_LOCAL_DB_URI") or DEFAULT_LOCAL_URI,
+        "sync": _env("STK_SYNC").lower() not in ("0", "false", "off", "no"),
+        "sync_seconds": 5,
     }
 
 
-def load() -> dict[str, str]:
+def load() -> dict[str, Any]:
     values = defaults()
     try:
         raw = json.loads(_file().read_text("utf-8"))
@@ -71,10 +82,26 @@ def load() -> dict[str, str]:
     name = raw.get("database")
     if isinstance(name, str) and name.strip():
         values["database"] = name.strip()
+    local_uri = raw.get("local_uri", values["local_uri"])
+    if isinstance(local_uri, str):
+        values["local_uri"] = local_uri.strip()
+    sync = raw.get("sync", values["sync"])
+    if isinstance(sync, bool):
+        values["sync"] = sync
+    seconds = raw.get("sync_seconds", values["sync_seconds"])
+    if isinstance(seconds, (int, float)) and seconds >= 2:
+        values["sync_seconds"] = int(seconds)
     return values
 
 
-def save(values: dict[str, str]) -> None:
+def save(values: dict[str, Any]) -> None:
+    """Merge the given keys over the saved file and write it."""
+    merged = load()
+    for key in ("mode", "uri", "database", "local_uri", "sync", "sync_seconds"):
+        if key in values:
+            merged[key] = values[key]
+    if merged["mode"] == "offline":
+        merged["uri"] = ""
     path = _file()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(values, indent=2), "utf-8")
+    path.write_text(json.dumps(merged, indent=2), "utf-8")

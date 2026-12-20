@@ -135,7 +135,8 @@ export const DEFAULT_SHEET_SETTINGS: SheetSettings = {
 };
 
 export const LABEL_FONTS: Array<{ id: string; label: string; stack: string }> = [
-  { id: "sora", label: "Sora", stack: '"Sora", Helvetica, Arial, sans-serif' },
+  // Keep the "sora" id so saved templates keep working; the family is now Google Sans Flex.
+  { id: "sora", label: "Google Sans Flex", stack: '"Google Sans Flex", Helvetica, Arial, sans-serif' },
   { id: "mono", label: "JetBrains Mono", stack: '"JetBrains Mono", ui-monospace, monospace' },
   { id: "serif", label: "Serif", stack: 'Georgia, "Times New Roman", serif' },
   { id: "sans", label: "Arial", stack: 'Arial, Helvetica, sans-serif' },
