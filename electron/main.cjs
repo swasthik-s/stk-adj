@@ -25,6 +25,7 @@ const { pathToFileURL } = require("node:url");
 
 const { createBackend } = require("./backend.cjs");
 const { createEngine } = require("./print-engine.cjs");
+const { autoUpdater } = require("electron-updater");
 
 const APP_SCHEME = "stk";
 const APP_ORIGIN = `${APP_SCHEME}://app`;
@@ -56,6 +57,11 @@ let engine = null;
 let stopWatching = null;
 let serverProcess = null;
 let webPort = 0;
+
+// ---------- updates (GitHub Releases, electron-builder publish config) ----------
+
+const UPDATE_STATE = { state: "idle", version: "", percent: 0, message: "" };
+let updatePromptOpen = false;
 
 function log(scope, error) {
   const name = error && error.name ? error.name : "Error";
@@ -290,6 +296,14 @@ function registerIpc() {
   const dataDir = app.getPath("userData");
   engine = createEngine({ dataDir, tmpDir: app.getPath("temp") });
 
+  ipcMain.handle("updates:check", () => checkForUpdates());
+  ipcMain.handle("updates:state", () => ({ ok: true, state: { ...UPDATE_STATE } }));
+  ipcMain.handle("updates:install", () => {
+    if (UPDATE_STATE.state !== "ready") return { ok: false, detail: "No update is ready to install." };
+    setImmediate(() => autoUpdater.quitAndInstall());
+    return { ok: true };
+  });
+
   ipcMain.handle(
     "printers:list",
     safe(async (_event, options) => engine.list({ refresh: Boolean(options && options.refresh) })),
@@ -482,6 +496,90 @@ function createWindow() {
   if (isDev) mainWindow.webContents.openDevTools({ mode: "detach" });
 }
 
+// ---------- auto-update ----------
+
+function sendUpdateState() {
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (!window.isDestroyed()) window.webContents.send("updates:state", { ...UPDATE_STATE });
+  }
+}
+
+function setUpdateState(patch) {
+  Object.assign(UPDATE_STATE, patch);
+  sendUpdateState();
+}
+
+function setupAutoUpdate() {
+  if (isDev || !app.isPackaged) return;
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.logger = {
+    info: (message) => console.log(`[update] ${message}`),
+    warn: (message) => console.warn(`[update] ${message}`),
+    error: (message) => console.error(`[update] ${message}`),
+  };
+  autoUpdater.on("checking-for-update", () => setUpdateState({ state: "checking", message: "Checking for updates…" }));
+  autoUpdater.on("update-available", (info) =>
+    setUpdateState({ state: "downloading", version: info.version, percent: 0, message: "Downloading the update…" }),
+  );
+  autoUpdater.on("update-not-available", () =>
+    setUpdateState({ state: "current", message: "You have the latest version." }),
+  );
+  autoUpdater.on("download-progress", (progress) =>
+    setUpdateState({ percent: Math.round(progress.percent || 0), message: "Downloading the update…" }),
+  );
+  autoUpdater.on("update-downloaded", (info) => {
+    setUpdateState({ state: "ready", version: info.version, percent: 100, message: "Update ready to install." });
+    promptInstallUpdate();
+  });
+  autoUpdater.on("error", (error) => {
+    log("update", error);
+    setUpdateState({
+      state: "error",
+      message: "The update check failed. Try again later.",
+    });
+  });
+  // First check shortly after the window opens, then every 4 hours.
+  setTimeout(() => void checkForUpdates(), 8000);
+  setInterval(() => void checkForUpdates(), 4 * 60 * 60 * 1000);
+}
+
+async function checkForUpdates() {
+  if (isDev || !app.isPackaged) return { ok: false, state: { ...UPDATE_STATE } };
+  try {
+    await autoUpdater.checkForUpdates();
+    return { ok: true, state: { ...UPDATE_STATE } };
+  } catch (error) {
+    log("update", error);
+    setUpdateState({ state: "error", message: "The update check failed. Try again later." });
+    return { ok: false, state: { ...UPDATE_STATE } };
+  }
+}
+
+function promptInstallUpdate() {
+  if (updatePromptOpen) return;
+  updatePromptOpen = true;
+  const options = {
+    type: "info",
+    title: "STK-ADJ update",
+    message: `Version ${UPDATE_STATE.version} is ready to install.`,
+    detail: "Restart the app to use the new version. The update installs when the app closes.",
+    buttons: ["Restart now", "Later"],
+    defaultId: 0,
+    cancelId: 1,
+    noLink: true,
+  };
+  const done = (choice) => {
+    updatePromptOpen = false;
+    if (choice === 0) autoUpdater.quitAndInstall();
+  };
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    dialog.showMessageBox(mainWindow, options).then(({ response }) => done(response));
+  } else {
+    dialog.showMessageBox(options).then(({ response }) => done(response));
+  }
+}
+
 const hasLock = app.requestSingleInstanceLock();
 if (!hasLock) {
   app.quit();
@@ -523,6 +621,7 @@ if (!hasLock) {
       registerIpc();
       setSplashStatus("Opening the workspace…");
       createWindow();
+      setupAutoUpdate();
     } catch (error) {
       log("startup", error);
       closeSplash();

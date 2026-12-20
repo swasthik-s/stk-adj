@@ -29,4 +29,14 @@ contextBridge.exposeInMainWorld("stkDesktop", {
   app: {
     print: () => ipcRenderer.invoke("window:print"),
   },
+  updates: {
+    check: () => ipcRenderer.invoke("updates:check"),
+    state: () => ipcRenderer.invoke("updates:state"),
+    install: () => ipcRenderer.invoke("updates:install"),
+    onState: (listener) => {
+      const handler = (_event, payload) => listener(payload);
+      ipcRenderer.on("updates:state", handler);
+      return () => ipcRenderer.removeListener("updates:state", handler);
+    },
+  },
 });

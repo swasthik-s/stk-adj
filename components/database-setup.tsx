@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ApiError, errorMessage, getJson, sendJson } from "@/lib/api";
+import { refreshCatalogue } from "@/lib/catalogue/store";
 
 type DatabaseMode = "offline" | "cloud";
 
@@ -160,6 +161,7 @@ export default function DatabaseWorkspace() {
         "PUT",
       );
       apply(data);
+      void refreshCatalogue();
       setMessage({
         tone: mode === "offline" ? "info" : data.connected ? "success" : "error",
         text: mode === "offline" ? "The app keeps its items on this PC." : data.detail || "Saved.",
@@ -186,6 +188,8 @@ export default function DatabaseWorkspace() {
       } catch {
         /* keep the current view */
       }
+      // The sync can bring new items from Supabase. Read them again.
+      void refreshCatalogue();
     }
   }
 

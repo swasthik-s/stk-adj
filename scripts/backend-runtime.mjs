@@ -17,6 +17,10 @@ const ROOT = path.resolve(import.meta.dirname, "..");
 const TARGET = path.join(ROOT, "python-runtime");
 const PYTHON = path.join(TARGET, process.platform === "win32" ? "python.exe" : "bin/python3");
 const CACHE = path.join(ROOT, ".cache", "python-runtime");
+// Every package that backend.index (and uvicorn) needs at runtime. A runtime
+// without one of these starts the API only to crash on import.
+const PROBE =
+  "import fastapi, fastapi.responses, uvicorn, multipart, pandas, openpyxl, pymongo, psycopg, dns, pdfplumber, pypdfium2, rapidocr, onnxruntime, PIL, xlrd, reportlab, itsdangerous";
 
 const PY_VERSION = "3.11.18";
 const RELEASE = "20261208";
@@ -40,7 +44,7 @@ function run(command, args, options = {}) {
 }
 
 if (existsSync(PYTHON)) {
-  const probe = spawnSync(PYTHON, ["-c", "import fastapi, pandas, uvicorn"], { cwd: ROOT });
+  const probe = spawnSync(PYTHON, ["-c", PROBE], { cwd: ROOT });
   if (probe.status === 0) {
     console.log("[runtime] python-runtime is ready.");
     process.exit(0);
@@ -56,9 +60,13 @@ if (!existsSync(archive)) {
   run("curl", ["-L", "--fail", "-o", archive, URL]);
 }
 
+// Git Bash ships GNU tar, which treats "C:\..." as a remote host. Use the
+// Windows tar (bsdtar) on win32 so drive paths work.
+const windowsTar = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe");
+const tarCommand = process.platform === "win32" && existsSync(windowsTar) ? windowsTar : "tar";
 console.log("[runtime] extracting…");
 mkdirSync(TARGET, { recursive: true });
-run("tar", ["-xzf", archive, "-C", TARGET, "--strip-components=1"]);
+run(tarCommand, ["-xzf", archive, "-C", TARGET, "--strip-components=1"]);
 
 console.log("[runtime] installing backend dependencies…");
 run(PYTHON, [
@@ -71,5 +79,11 @@ run(PYTHON, [
   path.join("backend", "requirements.txt"),
   "uvicorn[standard]>=0.32",
 ]);
+
+const check = spawnSync(PYTHON, ["-c", PROBE], { cwd: ROOT });
+if (check.status !== 0) {
+  console.error("[runtime] the runtime is still incomplete. Fix the install and run this script again.");
+  process.exit(check.status ?? 1);
+}
 
 console.log(`[runtime] ready: ${TARGET}`);

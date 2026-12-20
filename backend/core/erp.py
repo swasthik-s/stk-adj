@@ -871,7 +871,7 @@ class ERP:
 
     def users(self) -> list[dict[str, Any]]:
         rows = self._all(
-            "select id, username, display_name, role, active, created_at, last_login, modules "
+            "select id, username, display_name, email, role, active, created_at, last_login, modules "
             "from stox_users order by created_at"
         )
         for row in rows:
@@ -900,6 +900,7 @@ class ERP:
             "id": user_id,
             "username": username,
             "display_name": _text(payload.get("display_name"), 120) or username,
+            "email": _text(payload.get("email"), 200),
             "role": role,
             "password_hash": self._hash(password, salt),
             "password_salt": salt,

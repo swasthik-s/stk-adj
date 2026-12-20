@@ -1,6 +1,11 @@
 appId: com.stkadj.desktop
 productName: STK-ADJ
 copyright: STK-ADJ
+# Updates come from this repository's GitHub Releases (latest.yml + the .exe).
+publish:
+  provider: github
+  owner: swasthik-s
+  repo: stk-adj
 directories:
   output: release
   buildResources: build

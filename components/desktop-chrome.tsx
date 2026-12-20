@@ -30,6 +30,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { MODULE_ORDER, MODULES, moduleShortcutKey } from "@/lib/app-modules";
 import type { ModuleId, ModuleMeta, NavGroup } from "@/lib/app-modules";
+import type { DesktopUpdateState } from "@/lib/desktop-printers";
 import { cn } from "@/lib/utils";
 
 export function Kbd({ children, className }: { children: React.ReactNode; className?: string }) {
@@ -422,6 +423,36 @@ export function ShortcutSheet({ open, onOpenChange }: { open: boolean; onOpenCha
 }
 
 export function AboutDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  const updates = typeof window !== "undefined" ? window.stkDesktop?.updates : undefined;
+  const [update, setUpdate] = React.useState<DesktopUpdateState | null>(null);
+  const [updateBusy, setUpdateBusy] = React.useState(false);
+
+  React.useEffect(() => {
+    if (!open || !updates) return;
+    let alive = true;
+    void updates.state().then((result) => {
+      if (alive && result.ok) setUpdate(result.state);
+    });
+    const stop = updates.onState((state) => {
+      if (alive) setUpdate(state);
+    });
+    return () => {
+      alive = false;
+      stop();
+    };
+  }, [open, updates]);
+
+  async function checkUpdate() {
+    if (!updates) return;
+    setUpdateBusy(true);
+    try {
+      const result = await updates.check();
+      setUpdate(result.state);
+    } finally {
+      setUpdateBusy(false);
+    }
+  }
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
@@ -447,6 +478,25 @@ export function AboutDialog({ open, onOpenChange }: { open: boolean; onOpenChang
         <p className="text-xs text-muted-foreground">
           Files are processed by the local FastAPI service and never leave this machine unless you export them.
         </p>
+        {updates ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/30 px-3 py-2">
+            <span className="text-xs text-muted-foreground">
+              {update && update.message
+                ? update.message
+                : "Updates come from GitHub Releases."}
+              {update && update.state === "downloading" && update.percent > 0 ? ` ${update.percent}%` : ""}
+            </span>
+            {update?.state === "ready" ? (
+              <Button type="button" size="sm" onClick={() => void updates.install()}>
+                Restart and install {update.version}
+              </Button>
+            ) : (
+              <Button type="button" size="sm" variant="outline" disabled={updateBusy || update?.state === "checking" || update?.state === "downloading"} onClick={() => void checkUpdate()}>
+                Check for updates
+              </Button>
+            )}
+          </div>
+        ) : null}
       </DialogContent>
     </Dialog>
   );

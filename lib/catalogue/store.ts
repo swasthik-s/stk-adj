@@ -55,6 +55,9 @@ let pushAgain = false;
 
 let state: CatalogueStore = EMPTY;
 let hydrated = false;
+let loading = false;
+let pulling = false;
+let pullAgain = false;
 const listeners = new Set<() => void>();
 
 function emit() {
@@ -67,30 +70,60 @@ function setStorage(next: CatalogueStorage) {
   emit();
 }
 
+function setLoading(next: boolean) {
+  if (loading === next) return;
+  loading = next;
+  emit();
+}
+
 /** Reads the item master from the database, when one is connected. */
 async function pullCloud() {
+  if (pulling) {
+    pullAgain = true;
+    return;
+  }
+  pulling = true;
+  setLoading(true);
   try {
-    const response = await fetch(API_URL, { cache: "no-store" });
-    if (!response.ok) return;
-    const data = (await response.json()) as { database?: string; items?: Item[]; detail?: string };
-    if (data.database !== "connected" || !Array.isArray(data.items)) {
-      setStorage({ mode: "local", detail: data.detail ?? "" });
-      return;
+    for (;;) {
+      pullAgain = false;
+      const response = await fetch(API_URL, { cache: "no-store" });
+      if (!response.ok) break;
+      const data = (await response.json()) as { database?: string; items?: Item[]; detail?: string };
+      if (data.database !== "connected" || !Array.isArray(data.items)) {
+        setStorage({ mode: "local", detail: data.detail ?? "" });
+        break;
+      }
+      // First run with an empty database: keep the items already on this PC.
+      if (data.items.length === 0 && state.items.length > 0) {
+        setStorage({ mode: "cloud", detail: "Moved the items on this PC into the database." });
+        schedulePush(0);
+        break;
+      }
+      const changed = dirty;
+      state = { ...state, items: data.items };
+      setStorage({ mode: "cloud", detail: "" });
+      emit();
+      if (changed) schedulePush(0);
+      // The data changed on the server while this request was open: read again.
+      if (!pullAgain) break;
     }
-    // First run with an empty database: keep the items already on this PC.
-    if (data.items.length === 0 && state.items.length > 0) {
-      setStorage({ mode: "cloud", detail: "Moved the items on this PC into the database." });
-      schedulePush(0);
-      return;
-    }
-    const changed = dirty;
-    state = { ...state, items: data.items };
-    setStorage({ mode: "cloud", detail: "" });
-    emit();
-    if (changed) schedulePush(0);
   } catch {
     /* no service or no database: the copy on this PC is all there is */
+  } finally {
+    pulling = false;
+    setLoading(false);
+    if (pullAgain) void pullCloud();
   }
+}
+
+/** Reads the item master from the database again (after an import or a sync). */
+export function refreshCatalogue(): Promise<void> {
+  return pullCloud();
+}
+
+export function useCatalogueLoading(): boolean {
+  return useSyncExternalStore(subscribeCatalogue, () => loading, () => false);
 }
 
 function schedulePush(delay = PUSH_DELAY_MS) {
@@ -158,6 +191,10 @@ function hydrate() {
   // The database wins when it has items. This is async, so the local copy
   // shows first and the database copy replaces it when it arrives.
   void pullCloud();
+  // The database can change without this tab (another window or a sync).
+  if (typeof window !== "undefined") {
+    window.addEventListener("focus", () => void refreshCatalogue());
+  }
 }
 
 export function subscribeCatalogue(listener: () => void): () => void {

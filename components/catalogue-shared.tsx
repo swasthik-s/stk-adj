@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
+import { useCatalogueLoading } from "@/lib/catalogue/store";
 import type { ApprovalStatus, RiskSeverity } from "@/lib/catalogue/types";
 
 export type ParsedTable = {
@@ -40,8 +41,25 @@ export function consumeManualEntry(): boolean {
   return true;
 }
 
+/** Shown while the item list is still loading from the database. */
+export function LoadingItems({ compact = false }: { compact?: boolean }) {
+  return (
+    <div
+      className={cn(
+        "flex items-center gap-2 border border-border bg-muted/40 text-muted-foreground",
+        compact ? "rounded-md px-3 py-2 text-xs" : "rounded-lg px-4 py-3 text-sm",
+      )}
+    >
+      <span className="size-3 animate-spin rounded-full border-2 border-current border-t-transparent" />
+      Loading items…
+    </div>
+  );
+}
+
 /** Red warning: the workspace has no items, so no value on screen is real. */
 export function NoDataNotice({ compact = false }: { compact?: boolean }) {
+  const loading = useCatalogueLoading();
+  if (loading) return <LoadingItems compact={compact} />;
   return (
     <div
       role="alert"
@@ -69,6 +87,8 @@ export function NoDataNotice({ compact = false }: { compact?: boolean }) {
 
 /** Normal empty state for a screen that reads the item master. */
 export function NoDataEmpty({ what = "items" }: { what?: string }) {
+  const loading = useCatalogueLoading();
+  if (loading) return <LoadingItems />;
   return (
     <div className="rounded-lg border border-dashed border-border bg-muted/30 px-4 py-8 text-center">
       <p className="text-sm font-medium">No data yet</p>

@@ -15,6 +15,7 @@ from typing import Any
 import pandas as pd
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import Response
+from starlette.middleware.gzip import GZipMiddleware
 
 BACKEND = Path(__file__).resolve().parent
 if str(BACKEND) not in sys.path:
@@ -27,6 +28,8 @@ from core.mongo_store import MongoStore
 from core.pg_store import PgStore
 
 app = FastAPI(title="STK-ADJ API", version="2.0.0")
+# The item list is large JSON. gzip cuts the transfer size by more than 10x.
+app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=1)
 
 
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024

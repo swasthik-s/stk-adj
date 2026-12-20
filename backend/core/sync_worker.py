@@ -668,7 +668,15 @@ def sync_once() -> dict[str, Any]:
 
             # Build every table in Supabase (each migration is applied once).
             try:
-                migrate.apply(cloud_uri, timeout=8)
+                built = migrate.apply(cloud_uri, timeout=8)
+                # A new migration can fix rows that failed before (for example
+                # a new column default). Try those rows again.
+                if built.get("applied"):
+                    local.execute(
+                        "update stox_sync_changes set failed_at = null, attempts = 0, last_error = null "
+                        "where failed_at is not null"
+                    )
+                    local.commit()
             except Exception as exc:
                 message = f"Cannot reach Supabase: {type(exc).__name__}: {exc}"[:400]
                 _meta_set(local, "cloud_state", "unavailable")

@@ -73,11 +73,11 @@ import { ROLE_LABELS } from "@/lib/erp";
 import { MODULES, MODULE_ORDER, NAV } from "@/lib/app-modules";
 import type { ModuleId, NavGroup } from "@/lib/app-modules";
 import { desktopSelection, isDesktopHost, onDesktopPrintersChanged } from "@/lib/desktop-printers";
-import { useCatalogueStore } from "@/lib/catalogue/store";
+import { useCatalogueLoading, useCatalogueStore } from "@/lib/catalogue/store";
 import { cn } from "@/lib/utils";
 
 /** Workspaces that manage their own scrolling and fill the content area. */
-const FULL_BLEED: ModuleId[] = ["labels", "batch", "sheet"];
+const FULL_BLEED: ModuleId[] = ["labels", "batch", "sheet", "catalogue"];
 
 /** Screens that show their own no-data state, so the shell does not repeat it. */
 const SELF_NO_DATA: ModuleId[] = [
@@ -183,6 +183,7 @@ export default function Workspace() {
   const meta = MODULES[active];
   const fullBleed = current && FULL_BLEED.includes(active);
   const catalogue = useCatalogueStore();
+  const catalogueLoading = useCatalogueLoading();
   const hasData = catalogue.items.length > 0;
 
   useEffect(() => {
@@ -413,7 +414,7 @@ export default function Workspace() {
             <NoAccess modules={order} onOpen={open} />
           ) : (
             <>
-          {!hasData && !SELF_NO_DATA.includes(active) ? (
+          {!hasData && !catalogueLoading && !SELF_NO_DATA.includes(active) ? (
             <div className="mb-3">
               <NoDataNotice compact />
             </div>
@@ -491,9 +492,14 @@ export default function Workspace() {
           {health === "online" ? "Service ready" : health === "offline" ? "Service offline" : "Checking service"}
         </span>
         <span className="text-muted-foreground/40">|</span>
-        <span className={cn("flex shrink-0 items-center gap-1.5", !hasData && "text-destructive")}>
-          <span className={cn("size-1.5 rounded-full", hasData ? "bg-success" : "bg-destructive")} />
-          {hasData ? `${catalogue.items.length.toLocaleString()} items` : "No data"}
+        <span className={cn("flex shrink-0 items-center gap-1.5", !hasData && !catalogueLoading && "text-destructive")}>
+          <span
+            className={cn(
+              "size-1.5 rounded-full",
+              hasData ? "bg-success" : catalogueLoading ? "animate-pulse bg-warning" : "bg-destructive",
+            )}
+          />
+          {hasData ? `${catalogue.items.length.toLocaleString()} items` : catalogueLoading ? "Loading items…" : "No data"}
         </span>
         <span className="text-muted-foreground/40">|</span>
         <span className="min-w-0 truncate">

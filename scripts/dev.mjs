@@ -169,6 +169,35 @@ function portInUse(port) {
   });
 }
 
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.unref();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+// True when a service on this port is the current backend (it has /api/setup).
+// An old backend or another program on the port is not reused.
+async function apiReady(port) {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 1500);
+    const response = await fetch(`http://127.0.0.1:${port}/api/setup`, {
+      signal: controller.signal,
+      cache: "no-store",
+    });
+    clearTimeout(timer);
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
 function killTree(child) {
   if (!child || child.exitCode !== null || !child.pid) return;
   if (WIN) {
@@ -206,6 +235,20 @@ function start(name, command, args, env = {}) {
   return child;
 }
 
+function startApi(port) {
+  log(`API   http://127.0.0.1:${port}/api/health`);
+  start("FastAPI", VENV_PY, [
+    "-m",
+    "uvicorn",
+    "backend.index:app",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    String(port),
+    "--reload",
+  ]);
+}
+
 async function main() {
   log(`STK-ADJ local dev (mode: ${MODE})`);
 
@@ -213,9 +256,6 @@ async function main() {
   if (MODE !== "api") ensureFrontend();
   if (MODE !== "web") ensureEnvFile();
 
-  if (MODE !== "web" && (await portInUse(API_PORT))) {
-    fail(`Port ${API_PORT} is already in use. Stop the other API process, or run: set API_PORT=8001 && dev.cmd`);
-  }
   if (MODE !== "api" && (await portInUse(WEB_PORT))) {
     fail(
       `Port ${WEB_PORT} is already in use — most likely the dev server you started earlier.\n` +
@@ -223,23 +263,32 @@ async function main() {
     );
   }
 
+  let apiUrl = `http://127.0.0.1:${API_PORT}`;
   if (MODE !== "web") {
-    log(`API   http://127.0.0.1:${API_PORT}/api/health`);
-    start("FastAPI", VENV_PY, [
-      "-m",
-      "uvicorn",
-      "backend.index:app",
-      "--host",
-      "127.0.0.1",
-      "--port",
-      String(API_PORT),
-      "--reload",
-    ]);
+    if (!(await portInUse(API_PORT))) {
+      startApi(API_PORT);
+    } else if (await apiReady(API_PORT)) {
+      log(`API   ${apiUrl} is already running — using it.`);
+    } else {
+      // An old backend (or another program) holds the port. Start on a free
+      // port and point the web server at it, so startup never stops here.
+      const nextPort = await freePort();
+      apiUrl = `http://127.0.0.1:${nextPort}`;
+      log(`Port ${API_PORT} is in use by an old service. Starting the current API on port ${nextPort}.`);
+      startApi(nextPort);
+    }
   }
 
   if (MODE !== "api") {
-    log(`Web   http://127.0.0.1:${WEB_PORT}`);
-    start("Next.js", "npm", ["run", "dev", "--", "--hostname", "127.0.0.1", "--port", String(WEB_PORT)]);
+    log(`Web   http://127.0.0.1:${WEB_PORT}/app`);
+    log(`Web   API proxy target: ${apiUrl}`);
+    const nextBin = path.join(ROOT, "node_modules", "next", "dist", "bin", "next");
+    start(
+      "Next.js",
+      process.execPath,
+      [nextBin, "dev", "--hostname", "127.0.0.1", "--port", String(WEB_PORT)],
+      { PYTHON_API_URL: apiUrl },
+    );
   }
 
   log("Press Ctrl+C to stop both services.");

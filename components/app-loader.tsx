@@ -24,7 +24,7 @@ export function LoaderRing({ className }: { className?: string }) {
  */
 export function AppLoader({
   title = "STK-ADJ ERP",
-  messages = ["Starting local service…", "Checking database…", "Loading your workspace…"],
+  messages = ["Starting the local service…"],
   compact = false,
 }: {
   title?: string;
@@ -62,7 +62,7 @@ export function AppLoader({
     <div
       role="status"
       aria-live="polite"
-      className="relative flex h-screen w-full flex-col items-center justify-center overflow-hidden bg-background px-6 text-center"
+      className="relative flex h-screen w-full animate-in flex-col items-center justify-center overflow-hidden bg-background px-6 text-center fade-in-0 duration-300"
     >
       <div
         aria-hidden

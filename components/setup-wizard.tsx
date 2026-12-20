@@ -198,15 +198,7 @@ export default function SetupWizard({
 
   if (submitting) {
     return (
-      <AppLoader
-        title="Setting up your ERP"
-        messages={[
-          "Saving your settings…",
-          "Building the database tables…",
-          "Creating the master account…",
-          "Signing you in…",
-        ]}
-      />
+      <AppLoader title="Setting up your ERP" messages={["Building the tables and signing you in…"]} />
     );
   }
 

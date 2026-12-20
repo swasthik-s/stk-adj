@@ -84,6 +84,19 @@ type DesktopBridge = {
     print: (printerId: string, base64: string) => Promise<BridgeResult<DesktopPrintResult>>;
     onChanged: (listener: (payload: { queues: DesktopPrinterInfo[]; signature: string }) => void) => () => void;
   };
+  updates?: {
+    check: () => Promise<{ ok: boolean; state: DesktopUpdateState }>;
+    state: () => Promise<{ ok: boolean; state: DesktopUpdateState }>;
+    install: () => Promise<{ ok: boolean; detail?: string }>;
+    onState: (listener: (payload: DesktopUpdateState) => void) => () => void;
+  };
+};
+
+export type DesktopUpdateState = {
+  state: "idle" | "checking" | "downloading" | "ready" | "current" | "error";
+  version: string;
+  percent: number;
+  message: string;
 };
 
 declare global {

@@ -38,15 +38,22 @@ function freePort() {
   });
 }
 
+// A service counts as ready only when it is the current backend. An old
+// backend on the port answers /api/health but has no /api/setup, so it must
+// not be reused.
 async function healthy(base) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2000);
   try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 2000);
-    const response = await fetch(`${base}/api/health`, { signal: controller.signal, cache: "no-store" });
-    clearTimeout(timer);
-    return response.ok;
+    const [health, setup] = await Promise.all([
+      fetch(`${base}/api/health`, { signal: controller.signal, cache: "no-store" }),
+      fetch(`${base}/api/setup`, { signal: controller.signal, cache: "no-store" }),
+    ]);
+    return health.ok && setup.ok;
   } catch {
     return false;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
