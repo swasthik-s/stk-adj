@@ -62,6 +62,9 @@ def defaults() -> dict[str, Any]:
         "local_uri": _env("STK_LOCAL_DB_URI") or DEFAULT_LOCAL_URI,
         "sync": _env("STK_SYNC").lower() not in ("0", "false", "off", "no"),
         "sync_seconds": 5,
+        "company": _env("STK_COMPANY"),
+        "features": None,
+        "setup_complete": False,
     }
 
 
@@ -91,13 +94,21 @@ def load() -> dict[str, Any]:
     seconds = raw.get("sync_seconds", values["sync_seconds"])
     if isinstance(seconds, (int, float)) and seconds >= 2:
         values["sync_seconds"] = int(seconds)
+    company = raw.get("company")
+    if isinstance(company, str):
+        values["company"] = company.strip()
+    features = raw.get("features")
+    if isinstance(features, list):
+        values["features"] = [item for item in features if isinstance(item, str)]
+    values["setup_complete"] = bool(raw.get("setup_complete", False))
     return values
 
 
 def save(values: dict[str, Any]) -> None:
     """Merge the given keys over the saved file and write it."""
     merged = load()
-    for key in ("mode", "uri", "database", "local_uri", "sync", "sync_seconds"):
+    for key in ("mode", "uri", "database", "local_uri", "sync", "sync_seconds",
+                "company", "features", "setup_complete"):
         if key in values:
             merged[key] = values[key]
     if merged["mode"] == "offline":

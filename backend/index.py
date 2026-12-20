@@ -20,7 +20,7 @@ BACKEND = Path(__file__).resolve().parent
 if str(BACKEND) not in sys.path:
     sys.path.insert(0, str(BACKEND))
 
-from core import catalogue, db_config, image_pipeline, image_search, item_templates, local_db, master_audit, matching_engine, migrate, negative_stock, pdf_pipeline, sync_worker, xlsx_template
+from core import access, catalogue, db_config, image_pipeline, image_search, item_templates, local_db, master_audit, master_data, matching_engine, migrate, negative_stock, pdf_pipeline, sync_worker, xlsx_template
 from core import mesh_http, node_identity
 from core.intel import VERIFIED_TYPES, Intel
 from core.mongo_store import MongoStore
@@ -295,7 +295,8 @@ def test_database(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 @app.put("/api/database")
-def write_database(payload: dict[str, Any]) -> dict[str, Any]:
+def write_database(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    require_access(request, "admin", "database")
     mode = str(payload.get("mode") or "").strip().lower()
     if mode not in db_config.MODES:
         raise HTTPException(422, "Choose offline or cloud.")
@@ -315,8 +316,9 @@ def read_sync() -> dict[str, Any]:
 
 
 @app.post("/api/sync/run")
-def run_sync() -> dict[str, Any]:
+def run_sync(request: Request) -> dict[str, Any]:
     """Run one sync cycle now: build Supabase tables, send and pull changes."""
+    require_access(request, "admin", "database")
     return sync_worker.run_once()
 
 
@@ -344,8 +346,9 @@ def list_items() -> dict[str, Any]:
 
 
 @app.put("/api/items")
-def write_items(payload: dict[str, Any]) -> dict[str, Any]:
+def write_items(payload: dict[str, Any], request: Request) -> dict[str, Any]:
     """Save the full item list. Rows that are gone from the list are removed."""
+    require_access(request, "manage", "catalogue")
     items = payload.get("items")
     if not isinstance(items, list):
         raise HTTPException(422, "Send the items as a list.")
@@ -360,8 +363,9 @@ def write_items(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 @app.post("/api/items")
-def add_items(payload: dict[str, Any]) -> dict[str, Any]:
+def add_items(payload: dict[str, Any], request: Request) -> dict[str, Any]:
     """Add or change some items, and keep every other row as it is."""
+    require_access(request, "manage", "catalogue")
     items = payload.get("items")
     if not isinstance(items, list):
         raise HTTPException(422, "Send the items as a list.")
@@ -376,7 +380,8 @@ def add_items(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 @app.delete("/api/items/{item_id}")
-def delete_item(item_id: str) -> dict[str, Any]:
+def delete_item(item_id: str, request: Request) -> dict[str, Any]:
+    require_access(request, "manage", "catalogue")
     try:
         return {"ok": True, "deleted": item_store().delete_item(item_id)}
     except HTTPException:
@@ -384,6 +389,80 @@ def delete_item(item_id: str) -> dict[str, Any]:
     except Exception as exc:
         raise HTTPException(
             502, f"Could not delete the item: {type(exc).__name__}: {exc}") from exc
+
+
+# ---------- Item master sheet engine ----------
+# Groups one main barcode with its child barcodes. Reads and writes the
+# local PostgreSQL first; the sync worker mirrors the rows to Supabase.
+
+def master_uri() -> str:
+    config = db_config.load()
+    uri = active_uri(config)
+    if not uri:
+        raise HTTPException(
+            503, "No database is set. Open Database and connect Supabase first.")
+    if db_config.engine(uri) != "postgres":
+        raise HTTPException(
+            422, "The item master needs a PostgreSQL (Supabase) connection string.")
+    return uri
+
+
+def master_call(action, *args, **kwargs):
+    try:
+        return action(*args, **kwargs)
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except Exception as exc:
+        name = type(exc).__name__
+        if name in {"UndefinedTable", "UndefinedColumn"}:
+            raise HTTPException(
+                503,
+                "The item master tables are not built yet. Open Database and press Build tables.",
+            ) from exc
+        raise HTTPException(502, f"The item master query failed: {name}: {exc}") from exc
+
+
+@app.post("/api/master/import")
+def master_import(request: Request, file: UploadFile = File(...), mode: str = Form("replace")) -> dict[str, Any]:
+    """Upload the whole master sheet. Groups multi-barcode items, then saves."""
+    require_access(request, "manage", "catalogue")
+    uri = master_uri()
+    raw = file.file.read()
+    if not raw:
+        raise HTTPException(422, "The file is empty.")
+    if len(raw) > MAX_UPLOAD_BYTES:
+        raise HTTPException(413, "The file is larger than 50 MB.")
+    return master_call(master_data.import_sheet, uri, raw, file.filename or "sheet.xlsx", mode)
+
+
+@app.get("/api/master/tree")
+def master_tree() -> dict[str, Any]:
+    return master_call(master_data.tree, master_uri())
+
+
+@app.get("/api/master/items")
+def master_items(q: str = "", category: str = "", group: str = "", brand: str = "",
+                 view: str = "all", page: int = 1, size: int = 50) -> dict[str, Any]:
+    return master_call(master_data.list_items, master_uri(), q, category, group, brand, view, page, size)
+
+
+@app.get("/api/master/item")
+def master_item(barcode: str = "", item_no: str = "") -> dict[str, Any]:
+    return master_call(master_data.detail, master_uri(), barcode, item_no)
+
+
+@app.post("/api/master/item")
+def master_save(payload: dict[str, Any], request: Request) -> dict[str, Any]:
+    require_access(request, "manage", "catalogue")
+    return master_call(master_data.save_row, master_uri(), payload)
+
+
+@app.delete("/api/master/item/{barcode}")
+def master_delete(barcode: str, request: Request) -> dict[str, Any]:
+    require_access(request, "manage", "catalogue")
+    return master_call(master_data.delete_row, master_uri(), barcode)
 
 
 # ---------- Inventory intelligence ----------
@@ -840,7 +919,8 @@ def read_settings() -> dict[str, Any]:
 
 
 @app.put("/api/settings")
-def write_settings(payload: dict[str, Any]) -> dict[str, bool]:
+def write_settings(payload: dict[str, Any], request: Request) -> dict[str, bool]:
+    require_access(request, "manage", "settings")
     store = get_store()
     if store is None:
         raise HTTPException(503, "MongoDB is not configured or unavailable.")
@@ -1565,6 +1645,200 @@ def erp_guard(request: Request, roles: tuple[str, ...] = ("admin", "manager")) -
     if actor["role"] != "admin" and actor["role"] not in roles:
         raise HTTPException(403, f"The {actor['role']} role is not allowed to do this.")
     return actor
+
+
+def require_access(request: Request, action: str = "manage", module: str | None = None) -> dict[str, Any]:
+    """Check the role and the module list for a write.
+
+    action: 'admin' (system settings), 'manage' (master data), 'write' (records).
+    Before the first account exists, setup stays open.
+    """
+    roles = {"admin": ("admin",), "manage": ("admin", "manager"),
+             "write": ("admin", "manager", "cashier")}.get(action, ("admin", "manager"))
+    actor = erp_guard(request, roles)
+    role = str(actor.get("role") or "admin")
+    if not access.can_write(role, action):
+        raise HTTPException(403, f"The {role} role cannot do this.")
+    if module and str(actor.get("username")) != "setup":
+        allowed = actor.get("modules") or access.modules_for(role)
+        if module not in allowed:
+            raise HTTPException(403, f"Your account does not include the {module} module.")
+    return actor
+
+
+def _setup_cloud_check(uri: str) -> tuple[bool, str]:
+    if not uri:
+        return False, "Add the cloud connection string first."
+    if db_config.engine(uri) != "postgres":
+        return False, "The cloud database must be a PostgreSQL (Supabase) connection string."
+    try:
+        store = PgStore(uri, timeout=10)
+        ok, detail = store.check()
+        return bool(ok), str(detail or "")
+    except Exception as exc:
+        return False, f"{type(exc).__name__}: {exc}"
+
+
+def _setup_database() -> dict[str, Any]:
+    """Look at the current database: connected, tables built, users present."""
+    uri = active_uri()
+    state: dict[str, Any] = {"connected": False, "has_users": False, "has_admin": False,
+                             "detail": ""}
+    if not uri:
+        state["detail"] = "No database is connected yet."
+        return state
+    try:
+        client = ErpEngine(uri)
+        row = client._one("select count(*) as n from stox_users")
+        state["has_users"] = int((row or {}).get("n") or 0) > 0
+        if state["has_users"]:
+            admins = client._one(
+                "select count(*) as n from stox_users where role = 'admin' and active = 1")
+            state["has_admin"] = int((admins or {}).get("n") or 0) > 0
+        state["connected"] = True
+    except Exception as exc:
+        name = type(exc).__name__
+        if name in {"UndefinedTable", "UndefinedColumn"}:
+            state["detail"] = "The ERP tables are not built yet. Finish setup to build them."
+        elif uri == str(db_config.load().get("local_uri") or ""):
+            state["detail"] = "The local database is not connected. Finish setup to start it."
+        else:
+            state["detail"] = f"The database did not answer: {name}: {exc}"
+    return state
+
+
+@app.get("/api/setup")
+def setup_state() -> dict[str, Any]:
+    """First-run state for the app gate: wizard, sign-in or workspace."""
+    config = db_config.load()
+    db = _setup_database()
+    features = config.get("features")
+    complete = bool(config.get("setup_complete")) and db["has_users"] and db["has_admin"]
+    return {
+        "complete": complete,
+        "company": config.get("company") or "",
+        "mode": config.get("mode") or "offline",
+        "uri": config.get("uri") or "",
+        "database": config.get("database") or "stockadj",
+        "local": local_db.status(),
+        "connected": db["connected"],
+        "has_users": db["has_users"],
+        "has_admin": db["has_admin"],
+        "detail": db["detail"],
+        "features": features if isinstance(features, list) else list(access.ALL_MODULES),
+        "catalog": access.catalog(),
+        "roles": access.role_defaults(),
+        "role_labels": access.ROLE_LABELS,
+        "version": "2.0.0",
+    }
+
+
+@app.post("/api/setup/test")
+def setup_test(payload: dict[str, Any]) -> dict[str, Any]:
+    """Test the database choice from the setup wizard."""
+    mode = str(payload.get("mode") or "local").strip().lower()
+    if mode == "local":
+        detail = ""
+        if not local_db.running():
+            _, detail = local_db.start()
+        local = local_db.status()
+        if local.get("running"):
+            return {"ok": True, "detail": f"{local.get('detail')} Local mode works offline.",
+                    "local": local}
+        return {"ok": False, "local": local,
+                "detail": f"{local.get('detail')} {detail}".strip()}
+    ok, detail = _setup_cloud_check(str(payload.get("uri") or "").strip())
+    return {"ok": ok, "detail": detail or "Connected.", "local": local_db.status()}
+
+
+@app.post("/api/setup/complete")
+def setup_complete(payload: dict[str, Any]) -> dict[str, Any]:
+    """Save the first-run choices: database, features and the master account."""
+    config = db_config.load()
+    company = str(payload.get("company") or "").strip()[:120] or "My Company"
+    mode = str(payload.get("mode") or "local").strip().lower()
+    if mode not in ("local", "cloud"):
+        raise HTTPException(422, "Choose Local or Cloud for the database.")
+    features = access.parse_modules(payload.get("features"))
+    if not features:
+        raise HTTPException(422, "Choose at least one feature to switch on.")
+    admin = payload.get("admin") if isinstance(payload.get("admin"), dict) else {}
+    username = str(admin.get("username") or "").strip().lower()
+    password = str(admin.get("password") or "")
+    display = str(admin.get("display_name") or "").strip()[:120] or "Administrator"
+    if not re.fullmatch(r"[a-z0-9._-]{3,80}", username):
+        raise HTTPException(422, "The master username needs 3-80 letters, numbers, dot, dash or underscore.")
+    if len(password) < 8:
+        raise HTTPException(422, "The master password needs at least 8 characters.")
+    cloud_uri = str(payload.get("uri") or "").strip() if mode == "cloud" else str(config.get("uri") or "")
+    if mode == "cloud":
+        ok, detail = _setup_cloud_check(cloud_uri)
+        if not ok:
+            raise HTTPException(422, f"The cloud database did not answer: {detail}")
+    # Save the choice first, so the migration and the admin account use it.
+    db_config.save({"mode": "cloud" if mode == "cloud" else "offline", "uri": cloud_uri,
+                    "database": str(config.get("database") or "stockadj"),
+                    "company": company, "features": features, "setup_complete": False})
+    if not local_db.running() and mode == "local":
+        local_db.start()
+    targets: list[tuple[str, str]] = []
+    local_uri = str(config.get("local_uri") or "")
+    if local_uri and db_config.engine(local_uri) == "postgres" and local_db.running():
+        targets.append(("local", local_uri))
+    if mode == "cloud" and cloud_uri:
+        targets.append(("cloud", cloud_uri))
+    if not targets:
+        raise HTTPException(
+            503,
+            "Local PostgreSQL is not running on this PC. Choose Cloud, or start the local database first.",
+        )
+    for name, uri in targets:
+        try:
+            result = migrate.apply(uri, timeout=30)
+        except Exception as exc:
+            raise HTTPException(422, f"Could not build the {name} tables: {type(exc).__name__}: {exc}") from exc
+        if not result.get("ok"):
+            raise HTTPException(422, f"Could not build the {name} tables: {result.get('detail')}")
+    primary_uri = targets[0][1]
+    client = ErpEngine(primary_uri)
+    try:
+        existing = client._one("select id from stox_users where username = ?", (username,))
+        if existing:
+            erp_call(client.set_user, existing["id"], {
+                "role": "admin", "active": True, "password": password,
+                "display_name": display, "modules": None}, "setup")
+            created = "updated"
+        else:
+            forced_id = None
+            # Keep the same row id as a cloud account with this name, so sync
+            # updates the cloud row instead of breaking on the unique username.
+            for _, uri in targets[1:]:
+                try:
+                    row = ErpEngine(uri)._one("select id from stox_users where username = ?", (username,))
+                    if row:
+                        forced_id = row["id"]
+                        break
+                except Exception:
+                    continue
+            erp_call(client.create_user, {"username": username, "password": password,
+                                          "display_name": display, "role": "admin"},
+                     "setup", forced_id)
+            created = "created"
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(502, f"Could not save the master account: {type(exc).__name__}: {exc}") from exc
+    db_config.save({"company": company, "features": features, "setup_complete": True})
+    sync_worker.wake()
+    session = erp_call(client.login, username, password)
+    session["ok"] = True
+    session["created"] = created
+    session["company"] = company
+    session["features"] = features
+    session["targets"] = [name for name, _ in targets]
+    return session
 
 
 def mesh_note(entity: str, entity_id: str, event_type: str, payload: dict[str, Any],

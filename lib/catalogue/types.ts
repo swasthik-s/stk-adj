@@ -39,6 +39,30 @@ export type Item = {
   imageSource: string;
   imageConfidence: number | null;
   competitorPrices: Record<string, number>;
+  /** Item master fields (from the master sheet engine). All are optional. */
+  group?: string;
+  supplierCode?: string;
+  selling2?: number | null;
+  lpPrice?: number | null;
+  packing?: string;
+  mrpTax?: number | null;
+  netMrp?: number | null;
+  mrp2Tax?: number | null;
+  netMrp2?: number | null;
+  itemClass?: string;
+  mainItemName?: string;
+  mainItemBarcode?: string;
+  isPrefixItem?: boolean;
+  isMainItem?: boolean;
+  isBatch?: boolean;
+  isNonStockItem?: boolean;
+  isMainBundleItem?: boolean;
+  isBundleItem?: boolean;
+  excisePct?: number;
+  allowSellingEdit?: boolean;
+  allowCostEdit?: boolean;
+  isHide?: boolean;
+  isActive?: boolean;
 };
 
 export type RoundingRule = "none" | "0.25" | "0.50" | "0.95" | "0.99";

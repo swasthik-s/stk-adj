@@ -88,10 +88,22 @@ def _text(value: Any) -> str:
     return "" if value is None else str(value)
 
 
+# numeric(18,4) holds values below 10^14. Anything larger cannot be stored.
+NUM_LIMIT = 1e14
+
+
+def _fit(value: float | None) -> float | None:
+    """Round to 4 decimals. Return None when the value is too large."""
+    if value is None or value != value or value in (float("inf"), float("-inf")):
+        return None
+    value = round(value, 4)
+    return None if abs(value) >= NUM_LIMIT else value
+
+
 def _pct(part: float | None, whole: float | None) -> float | None:
     if part is None or whole is None or whole == 0:
         return None
-    return round(part / whole * 100.0, 4)
+    return _fit(part / whole * 100.0)
 
 
 def row_from_item(item: dict[str, Any]) -> dict[str, Any]:
@@ -100,7 +112,7 @@ def row_from_item(item: dict[str, Any]) -> dict[str, Any]:
     cost = _number(item.get("cost"))
     selling = _number(item.get("price"))
     wac = _number(item.get("wac"))
-    tax_per = _number(item.get("taxRate"))
+    tax_per = _fit(_number(item.get("taxRate")))
     rate = (tax_per or 0.0) / 100.0
 
     margin = None
@@ -112,9 +124,9 @@ def row_from_item(item: dict[str, Any]) -> dict[str, Any]:
     tax = None
     sales_inc_vat = None
     if selling is not None:
-        tax = round(selling * rate, 4)
-        sales_inc_vat = round(selling + tax, 4)
-    cost_inc_vat = round(cost * (1.0 + rate), 4) if cost is not None else None
+        tax = _fit(selling * rate)
+        sales_inc_vat = _fit(selling + tax) if tax is not None else None
+    cost_inc_vat = _fit(cost * (1.0 + rate)) if cost is not None else None
 
     return {
         "Item Barcode": _text(item.get("barcode")).strip(),
@@ -152,7 +164,7 @@ def row_from_item(item: dict[str, Any]) -> dict[str, Any]:
         "IsPrefixItem": bool(item.get("isPrefixItem", False)),
         "IsMainItem": bool(item.get("isMainItem", False)),
         "Is Batch": bool(item.get("isBatch", False)),
-        "Excise%": _number(item.get("excisePct"), 0.0),
+        "Excise%": _fit(_number(item.get("excisePct"), 0.0)),
         "Allow Selling Edit": bool(item.get("allowSellingEdit", True)),
         "Allow Cost Edit": bool(item.get("allowCostEdit", True)),
         "Net MRP2": _number(item.get("netMrp2")),
@@ -166,11 +178,18 @@ def row_from_item(item: dict[str, Any]) -> dict[str, Any]:
 COLUMNS = ", ".join(quote(header) for header in HEADERS)
 MARKS = ", ".join("%s" for _ in HEADERS)
 UPDATES = ", ".join(f"{quote(header)} = excluded.{quote(header)}" for header in HEADERS
-                    if header != "Item No")
+                    if header != "Item Barcode")
 UPSERT_SQL = (
     f"insert into item_master ({COLUMNS}, updated_at) "
     f"values ({MARKS}, now()) "
-    f"on conflict ({quote('Item No')}) do update set {UPDATES}, updated_at = now()"
+    f"on conflict ({quote('Item Barcode')}) do update set {UPDATES}, updated_at = now()"
+)
+# Upsert many rows from one JSON list of header objects (master sheet import).
+UPSERT_MANY_SQL = (
+    f"insert into item_master ({COLUMNS}, updated_at) "
+    f"select {COLUMNS}, now() "
+    f"from jsonb_populate_recordset(null::item_master, %s::jsonb) as x "
+    f"on conflict ({quote('Item Barcode')}) do update set {UPDATES}, updated_at = now()"
 )
 
 

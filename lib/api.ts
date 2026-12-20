@@ -10,6 +10,21 @@ export class ApiError extends Error {
   }
 }
 
+/** Add the signed-in session token to every API call when one is stored. */
+function withAuth(init?: RequestInit): RequestInit | undefined {
+  if (typeof window === "undefined") return init;
+  let token: string | null = null;
+  try {
+    token = window.localStorage.getItem("stox.erp.token");
+  } catch {
+    token = null;
+  }
+  if (!token) return init;
+  const headers = new Headers(init?.headers);
+  if (!headers.has("x-stox-token")) headers.set("x-stox-token", token);
+  return { ...init, headers };
+}
+
 async function readError(response: Response): Promise<string> {
   const text = await response.text().catch(() => "");
   if (!text) return `${DEFAULT_ERROR} (HTTP ${response.status})`;
@@ -25,7 +40,7 @@ async function readError(response: Response): Promise<string> {
 }
 
 export async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, init);
+  const response = await fetch(url, withAuth(init));
   if (!response.ok) throw new ApiError(await readError(response), response.status);
   const text = await response.text();
   if (!text) return undefined as T;
@@ -53,7 +68,7 @@ export function sendForm<T>(url: string, form: FormData, method: "POST" | "PUT" 
 }
 
 export async function downloadBlob(url: string, init?: RequestInit): Promise<{ blob: Blob; headers: Headers }> {
-  const response = await fetch(url, init);
+  const response = await fetch(url, withAuth(init));
   if (!response.ok) throw new ApiError(await readError(response), response.status);
   return { blob: await response.blob(), headers: response.headers };
 }

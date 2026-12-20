@@ -60,6 +60,11 @@ PULL_CLOUD_ONLY = (
 PULL_SHARED = ("items", "item_master")
 PULL_TABLES = PULL_CLOUD_ONLY + PULL_SHARED
 
+# A bulk import writes too many rows for the change queue. It queues one
+# `reload` change under this name and push() sends the whole table.
+RELOAD = {"master": ("items", "item_master")}
+RELOAD_BATCH = 1000
+
 SYNC_SCHEMA = """
 create table if not exists stox_sync_changes (
   id bigserial primary key,
@@ -317,6 +322,69 @@ def _advance_sequences(cloud, tables: set[str]) -> None:
             continue
 
 
+def _reload_tables(local, cloud, tables: tuple[str, ...]) -> int:
+    """Send every local row of these tables to Supabase, in batches.
+
+    Cloud rows whose key is no longer local are removed, so Supabase mirrors
+    the local table after a whole-sheet import."""
+    total = 0
+    for table in tables:
+        cloud_cols = set(_local_columns(cloud, table))
+        cols = [c for c in _local_columns(local, table) if c in cloud_cols]
+        pk = _pk_cols(local, table)
+        if not cols or not pk or not _pk_cols(cloud, table) or pk[0] not in cols:
+            raise RuntimeError(f'Table "{table}" does not match in Supabase.')
+        key = pk[0]
+        col_sql = ", ".join(_q(c) for c in cols)
+        rest = [c for c in cols if c != key]
+        action = (
+            "do update set " + ", ".join(f"{_q(c)} = excluded.{_q(c)}" for c in rest)
+            if rest else "do nothing"
+        )
+        sql = (
+            f"insert into {_q(table)} ({col_sql}) "
+            f"select {col_sql} from jsonb_populate_recordset(null::{_q(table)}, %s::jsonb) as x "
+            f"on conflict ({_q(key)}) {action}"
+        )
+        keys: list[str] = []
+        last: str | None = None
+        with local.cursor() as cur:
+            while True:
+                if last is None:
+                    rows = cur.execute(
+                        f"select to_jsonb(t) as j from {_q(table)} t "
+                        f"order by t.{_q(key)} limit %s", (RELOAD_BATCH,)
+                    ).fetchall()
+                else:
+                    rows = cur.execute(
+                        f"select to_jsonb(t) as j from {_q(table)} t "
+                        f"where t.{_q(key)}::text > %s order by t.{_q(key)} limit %s",
+                        (last, RELOAD_BATCH),
+                    ).fetchall()
+                if not rows:
+                    break
+                chunk = [r["j"] for r in rows]
+                cloud.execute(sql, (Jsonb(chunk),))
+                total += len(chunk)
+                keys.extend(str(r["j"].get(key)) for r in rows)
+                last = str(rows[-1]["j"].get(key))
+                if len(rows) < RELOAD_BATCH:
+                    break
+        with cloud.transaction():
+            cloud.execute(
+                "create temp table stox_reload_keys (k text primary key) on commit drop"
+            )
+            with cloud.cursor() as cur:
+                with cur.copy("copy stox_reload_keys (k) from stdin") as copy:
+                    for value in keys:
+                        copy.write_row((value,))
+                cur.execute(
+                    f"delete from {_q(table)} c where not exists "
+                    f"(select 1 from stox_reload_keys k where k.k = c.{_q(key)}::text)"
+                )
+    return total
+
+
 def push(local, cloud, limit: int = PUSH_CAP) -> tuple[int, str]:
     """Send queued local changes to Supabase, oldest first."""
     local_pk = {
@@ -337,6 +405,12 @@ def push(local, cloud, limit: int = PUSH_CAP) -> tuple[int, str]:
         op = change["op"]
         pk = change["pk"] or {}
         try:
+            if op == "reload" and table in RELOAD:
+                _reload_tables(local, cloud, RELOAD[table])
+                local.execute("delete from stox_sync_changes where id = %s", (change["id"],))
+                pushed += 1
+                touched.update(RELOAD[table])
+                continue
             if table not in cols_cache:
                 cols_cache[table] = set(_local_columns(cloud, table))
             cloud_cols = cols_cache[table]
@@ -423,6 +497,14 @@ def _pull_table(local, cloud, table: str, cap: int = PULL_CAP) -> tuple[int, dic
     local_pk = _pk_cols(local, table)
     if not common or not cloud_pk or not local_pk:
         return 0, None
+    if table in RELOAD.get("master", ()):
+        busy = local.execute(
+            "select 1 from stox_sync_changes where table_name = 'master' "
+            "and op = 'reload' and failed_at is null limit 1"
+        ).fetchone()
+        if busy:
+            # The local sheet import is not in Supabase yet. Do not pull old rows.
+            return 0, None
     local_pk = [c for c in local_pk if c in common]
     if not local_pk:
         return 0, None

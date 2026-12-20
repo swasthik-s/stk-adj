@@ -29,6 +29,8 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 
+from . import access
+
 TABLES = (
     "stox_suppliers",
     "stox_purchase_orders",
@@ -868,12 +870,18 @@ class ERP:
         ).hex()
 
     def users(self) -> list[dict[str, Any]]:
-        return self._all(
-            "select id, username, display_name, role, active, created_at, last_login "
+        rows = self._all(
+            "select id, username, display_name, role, active, created_at, last_login, modules "
             "from stox_users order by created_at"
         )
+        for row in rows:
+            raw_modules = row.get("modules")
+            row["custom_modules"] = access.parse_modules(raw_modules) is not None
+            row["modules"] = access.modules_for(str(row.get("role") or "viewer"), raw_modules)
+        return rows
 
-    def create_user(self, payload: dict[str, Any], actor: str | None = None) -> dict[str, Any]:
+    def create_user(self, payload: dict[str, Any], actor: str | None = None,
+                    user_id: str | None = None) -> dict[str, Any]:
         username = _text(payload.get("username"), 80).lower()
         if not re.fullmatch(r"[a-z0-9._-]{3,80}", username):
             raise ValueError("The username needs 3-80 letters, numbers, dot, dash or underscore.")
@@ -885,7 +893,8 @@ class ERP:
             raise ValueError(f"Role must be one of {', '.join(ROLES)}.")
         if self._one("select id from stox_users where username = ?", (username,)):
             raise ValueError(f"User {username} already exists.")
-        user_id = _id()
+        modules = access.parse_modules(payload.get("modules")) if "modules" in payload else None
+        user_id = user_id or _id()
         salt = secrets.token_hex(16)
         self._insert("stox_users", {
             "id": user_id,
@@ -896,9 +905,11 @@ class ERP:
             "password_salt": salt,
             "active": 1,
             "created_at": now(),
+            "modules": access.encode_modules(modules),
         })
         self.audit(actor, "create", "user", user_id, f"{username} ({role})")
-        return {"id": user_id, "username": username, "role": role}
+        return {"id": user_id, "username": username, "role": role,
+                "modules": access.modules_for(role, modules)}
 
     def set_user(self, user_id: str, payload: dict[str, Any],
                  actor: str | None = None) -> dict[str, Any]:
@@ -912,6 +923,21 @@ class ERP:
                 raise ValueError(f"Role must be one of {', '.join(ROLES)}.")
             fields.append("role = ?")
             args.append(role)
+        if "display_name" in payload:
+            name = _text(payload.get("display_name"), 120).strip()
+            if name:
+                fields.append("display_name = ?")
+                args.append(name)
+        if "modules" in payload:
+            if payload.get("modules") in (None, ""):
+                fields.append("modules = ?")
+                args.append(None)
+            elif isinstance(payload.get("modules"), (list, tuple)):
+                picked = access.parse_modules(payload.get("modules"))
+                fields.append("modules = ?")
+                args.append(access.encode_modules(picked or []))
+            else:
+                raise ValueError("Send the modules as a list.")
         if "active" in payload:
             fields.append("active = ?")
             args.append(1 if payload.get("active") else 0)
@@ -923,7 +949,7 @@ class ERP:
             fields += ["password_hash = ?", "password_salt = ?"]
             args += [self._hash(password, salt), salt]
         if not fields:
-            raise ValueError("Send a role, an active flag or a new password.")
+            raise ValueError("Send a role, a name, modules, an active flag or a new password.")
         self._write(f"update stox_users set {', '.join(fields)} where id = ?",
                     tuple(args) + (user_id,))
         if payload.get("active") is False:
@@ -953,14 +979,18 @@ class ERP:
         return {"token": token, "expires_at": expires, "user": {
             "id": user["id"], "username": user["username"],
             "display_name": user["display_name"], "role": user["role"],
+            "modules": access.modules_for(user["role"], user.get("modules")),
+            "custom_modules": access.parse_modules(user.get("modules")) is not None,
+            "actions": list(access.ROLE_ACTIONS.get(user["role"], ())),
         }}
 
     def session(self, token: str) -> dict[str, Any] | None:
         if not token:
             return None
         row = self._one(
-            "select s.token, s.expires_at, u.id, u.username, u.display_name, u.role, u.active "
-            "from stox_sessions s join stox_users u on u.id = s.user_id where s.token = ?",
+            "select s.token, s.expires_at, u.id, u.username, u.display_name, u.role, u.active, "
+            "u.modules from stox_sessions s join stox_users u on u.id = s.user_id "
+            "where s.token = ?",
             (token,),
         )
         if not row or not row["active"]:
@@ -968,7 +998,10 @@ class ERP:
         if str(row["expires_at"]) < now():
             return None
         return {"id": row["id"], "username": row["username"],
-                "display_name": row["display_name"], "role": row["role"]}
+                "display_name": row["display_name"], "role": row["role"],
+                "modules": access.modules_for(row["role"], row.get("modules")),
+                "custom_modules": access.parse_modules(row.get("modules")) is not None,
+                "actions": list(access.ROLE_ACTIONS.get(row["role"], ()))}
 
     def logout(self, token: str) -> dict[str, Any]:
         self._write("delete from stox_sessions where token = ?", (token,))

@@ -14,11 +14,26 @@ export type ErpStatus = {
   detail?: string;
 };
 
+export type Role = "admin" | "manager" | "cashier" | "viewer";
+
+export const ROLE_LABELS: Record<Role, string> = {
+  admin: "Administrator",
+  manager: "Manager",
+  cashier: "Cashier",
+  viewer: "Viewer",
+};
+
 export type SessionUser = {
   id: string;
   username: string;
   display_name: string;
-  role: "admin" | "manager" | "cashier" | "viewer";
+  role: Role;
+  /** Modules this user may open. Missing on an old session: treat as all. */
+  modules?: string[];
+  /** True when an admin set a custom module list for this user. */
+  custom_modules?: boolean;
+  /** What this user may change: admin, manage, write. */
+  actions?: string[];
 };
 
 export type Supplier = {

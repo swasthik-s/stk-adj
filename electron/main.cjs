@@ -51,6 +51,7 @@ protocol.registerSchemesAsPrivileged([
 const forceBundle = process.env.STK_DESKTOP_BUNDLE === "1";
 const isDev = !app.isPackaged && !forceBundle;
 let mainWindow = null;
+let splashWindow = null;
 let engine = null;
 let stopWatching = null;
 let serverProcess = null;
@@ -60,6 +61,53 @@ function log(scope, error) {
   const name = error && error.name ? error.name : "Error";
   const message = error && error.message ? error.message : String(error);
   console.error(`[desktop:${scope}] ${name}: ${message}`);
+}
+
+// The splash window shows a small rotating ring and the current startup step.
+function setSplashStatus(text) {
+  if (!splashWindow || splashWindow.isDestroyed()) return;
+  splashWindow.webContents
+    .executeJavaScript(`window.setStatus && window.setStatus(${JSON.stringify(String(text))})`)
+    .catch(() => {});
+}
+
+function createSplash() {
+  if (splashWindow && !splashWindow.isDestroyed()) return;
+  splashWindow = new BrowserWindow({
+    width: 380,
+    height: 320,
+    frame: false,
+    transparent: true,
+    backgroundColor: "#00000000",
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    center: true,
+    show: false,
+    title: "STK-ADJ",
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      devTools: false,
+    },
+  });
+  splashWindow.once("ready-to-show", () => {
+    if (splashWindow && !splashWindow.isDestroyed()) splashWindow.show();
+  });
+  splashWindow.on("closed", () => {
+    splashWindow = null;
+  });
+  splashWindow.loadFile(path.join(__dirname, "splash.html")).catch((error) => log("splash", error));
+}
+
+function closeSplash() {
+  if (splashWindow && !splashWindow.isDestroyed()) splashWindow.destroy();
+  splashWindow = null;
 }
 
 function freePort() {
@@ -385,7 +433,10 @@ function createWindow() {
   mainWindow.setMenuBarVisibility(false);
   if (saved && saved.maximized) mainWindow.maximize();
 
-  mainWindow.once("ready-to-show", () => mainWindow.show());
+  mainWindow.once("ready-to-show", () => {
+    closeSplash();
+    mainWindow.show();
+  });
   mainWindow.on("close", () => saveWindowState(mainWindow));
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -446,25 +497,35 @@ if (!hasLock) {
     app.setAppUserModelId("com.stkadj.desktop");
     if (!isDev) Menu.setApplicationMenu(null);
 
+    // Show the splash at once so the user sees each startup step.
+    createSplash();
+    setSplashStatus("Starting the local service…");
+
     // Start the local API service first: the window checks it on load and must
     // not open on a "Service offline" state.
     apiService = createBackend({ app, log });
     const backendReady = apiService.start().then((base) => {
       apiBase = base;
       console.log(`[desktop] api ${base || "offline"}`);
+      setSplashStatus("Checking the database…");
     });
 
     try {
       if (!isDev) {
         installProtocolHandler();
+        setSplashStatus("Loading the application…");
         await Promise.all([backendReady, startEmbeddedServer()]);
       } else {
         await backendReady;
+        setSplashStatus("Connecting to the development server…");
       }
+      setSplashStatus("Preparing the workspace…");
       registerIpc();
+      setSplashStatus("Opening the workspace…");
       createWindow();
     } catch (error) {
       log("startup", error);
+      closeSplash();
       dialog.showErrorBox("STK-ADJ could not start", error && error.message ? error.message : String(error));
       app.quit();
     }

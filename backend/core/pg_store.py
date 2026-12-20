@@ -134,8 +134,8 @@ class PgStore:
                 if master:
                     cur.executemany(item_master.UPSERT_SQL, master)
                     cur.execute(
-                        'delete from item_master where not ("Item No" = any(%s))',
-                        ([row[2] for row in master],),
+                        'delete from item_master where not ("Item Barcode" = any(%s))',
+                        ([row[0] for row in master],),
                     )
                 else:
                     cur.execute("delete from item_master")
@@ -169,11 +169,16 @@ class PgStore:
                 cur.execute("delete from items where id = %s", (item_id,))
                 removed = cur.rowcount
                 if found and isinstance(found[0], dict):
-                    item_no = (
-                        str(found[0].get("itemNumber") or "").strip()
-                        or str(found[0].get("id") or item_id).strip()
-                    )
-                    cur.execute('delete from item_master where "Item No" = %s', (item_no,))
+                    barcode = str(found[0].get("barcode") or "").strip()
+                    if barcode:
+                        cur.execute(
+                            'delete from item_master where "Item Barcode" = %s', (barcode,))
+                    else:
+                        item_no = (
+                            str(found[0].get("itemNumber") or "").strip()
+                            or str(found[0].get("id") or item_id).strip()
+                        )
+                        cur.execute('delete from item_master where "Item No" = %s', (item_no,))
             conn.commit()
         return bool(removed)
 
