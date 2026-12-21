@@ -103,6 +103,8 @@ function createSplash() {
     },
   });
   splashWindow.once("ready-to-show", () => {
+    // Never show the splash over a main window that is already open.
+    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) return;
     if (splashWindow && !splashWindow.isDestroyed()) splashWindow.show();
   });
   splashWindow.on("closed", () => {
@@ -112,8 +114,15 @@ function createSplash() {
 }
 
 function closeSplash() {
-  if (splashWindow && !splashWindow.isDestroyed()) splashWindow.destroy();
+  const splash = splashWindow;
   splashWindow = null;
+  if (!splash || splash.isDestroyed()) return;
+  try {
+    splash.hide();
+  } catch {
+    /* the window is already gone */
+  }
+  splash.destroy();
 }
 
 function freePort() {
@@ -445,11 +454,57 @@ function createWindow() {
   });
 
   mainWindow.setMenuBarVisibility(false);
-  if (saved && saved.maximized) mainWindow.maximize();
 
-  mainWindow.once("ready-to-show", () => {
+  // The splash must go away as soon as the workspace is on screen. Do not rely
+  // on `ready-to-show` alone: it can be missed after a hidden `maximize()`, and
+  // then the always-on-top splash stays over a main window that opened behind it.
+  const maximizeOnShow = Boolean(saved && saved.maximized);
+  let revealed = false;
+  let revealTimer = null;
+  const reveal = () => {
+    if (revealed) return;
+    revealed = true;
+    if (revealTimer) clearTimeout(revealTimer);
+    revealTimer = null;
     closeSplash();
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    // Maximize on the next tick after `show`. Calling `maximize()` at the same
+    // moment as `show()` can leave the window minimized on Windows.
+    if (maximizeOnShow) {
+      mainWindow.once("show", () => {
+        setTimeout(() => {
+          if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isMaximized()) mainWindow.maximize();
+        }, 50);
+      });
+    }
     mainWindow.show();
+    mainWindow.focus();
+  };
+
+  mainWindow.once("ready-to-show", reveal);
+  mainWindow.on("show", closeSplash);
+  // The page can load without a first paint event. Show the window shortly
+  // after the content is in, and at the latest after 20 s, so the splash never
+  // remains on screen.
+  mainWindow.webContents.once("did-finish-load", () => {
+    if (revealed) return;
+    revealTimer = setTimeout(reveal, 500);
+  });
+  mainWindow.webContents.on("did-fail-load", (_event, code, description, url, isMainFrame) => {
+    log("window", new Error(`Failed to load ${url} (${code} ${description}).`));
+    if (isMainFrame !== false) reveal();
+    if (isDev) {
+      dialog.showErrorBox(
+        "Cannot reach the development server",
+        `${DEV_URL} is not answering. Start it with "npm run dev", then reopen the app.`,
+      );
+    }
+  });
+  const safetyTimer = setTimeout(reveal, 20000);
+  if (typeof safetyTimer.unref === "function") safetyTimer.unref();
+  mainWindow.on("closed", () => {
+    if (revealTimer) clearTimeout(revealTimer);
+    clearTimeout(safetyTimer);
   });
   mainWindow.on("close", () => saveWindowState(mainWindow));
 
@@ -481,16 +536,6 @@ function createWindow() {
 
   mainWindow.webContents.on("did-finish-load", () => {
     console.log(`[desktop] loaded ${mainWindow.webContents.getURL()}`);
-  });
-
-  mainWindow.webContents.on("did-fail-load", (_event, code, description, url) => {
-    log("window", new Error(`Failed to load ${url} (${code} ${description}).`));
-    if (isDev) {
-      dialog.showErrorBox(
-        "Cannot reach the development server",
-        `${DEV_URL} is not answering. Start it with "npm run dev", then reopen the app.`,
-      );
-    }
   });
 
   if (isDev) mainWindow.webContents.openDevTools({ mode: "detach" });
